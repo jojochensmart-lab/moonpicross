@@ -43,10 +43,10 @@ let launchError;
 browser.on("error", error => { launchError = error; });
 try {
   const port = await waitFor(async () => {
-    if (launchError) throw launchError;
+    if (launchError) throw new Error("Browser launch failed", {cause: launchError});
     if (browser.exitCode !== null) throw new Error("Browser exited before DevTools started: " + browser.exitCode);
     return (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0];
-  });
+  }, "browser DevToolsActivePort");
   const page = await waitFor(async () => {
     if (browser.exitCode !== null) throw new Error("Browser exited before DevTools target discovery: " + browser.exitCode);
     const response = await fetch("http://127.0.0.1:" + port + "/json/list",
