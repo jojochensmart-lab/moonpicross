@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -40,6 +40,7 @@ const browser = spawn(edge, [
 ], { windowsHide: true, stdio: ["ignore", "ignore", "inherit"] });
 let socket;
 let launchError;
+let passed = false;
 browser.on("error", error => { launchError = error; });
 try {
   const port = await waitFor(async () => {
@@ -130,13 +131,16 @@ try {
   await status("UTF-8");
   await cellCount(2);
 
-  const large = join(folder, "20x20.json");
-  await writeFile(large, JSON.stringify({
-    version: 1, rows: Array.from({length:20}, () => [1]), cols: Array.from({length:20}, () => [1])
-  }));
   await send("Emulation.setDeviceMetricsOverride", {width:420, height:850, deviceScaleFactor:1, mobile:false});
-  await chooseFile(large);
-  await cellCount(400);
+  for (const size of [15, 20]) {
+    const large = join(folder, size + "x" + size + ".json");
+    await writeFile(large, JSON.stringify({
+      version: 1, rows: Array.from({length:size}, () => [1]), cols: Array.from({length:size}, () => [1])
+    }));
+    await chooseFile(large);
+    await cellCount(size * size);
+    assert.equal(await evaluate("document.querySelector('#board-shell').scrollWidth > document.querySelector('#board-shell').clientWidth"), true);
+  }
   await evaluate("document.querySelector('.cell').focus()");
   await send("Input.dispatchKeyEvent", {type:"rawKeyDown", key:"ArrowLeft", code:"ArrowLeft", windowsVirtualKeyCode:37});
   assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"), "Row 1, column 1, unknown");
@@ -151,7 +155,8 @@ try {
   await send("Page.reload");
   await cellCount(25);
   assert.equal(await evaluate("document.querySelector('#undo').disabled && document.querySelectorAll('.black,.white').length === 0"), true);
-  console.log("Edge verified disk import, disk export/re-import, malformed files, 20x20 controls and refresh: " + folder);
+  passed = true;
+  console.log("Chromium verified disk import, disk export/re-import, malformed files, 15x15 and 20x20 controls and refresh: " + folder);
 } finally {
   if (socket?.readyState === WebSocket.OPEN && browser.exitCode === null) {
     try {
@@ -163,4 +168,10 @@ try {
   }
   if (browser.exitCode === null && browser.signalCode === null) browser.kill();
   socket?.close();
+  if (passed && (browser.exitCode !== null || browser.signalCode !== null)) {
+    const anchor = await realpath(folder);
+    const target = await realpath(profile);
+    if (relative(anchor, target) !== "profile") throw new Error("Unexpected browser profile path");
+    await rm(target, {recursive:true, force:true, maxRetries:4, retryDelay:100});
+  }
 }

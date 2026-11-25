@@ -1,0 +1,27 @@
+name: Set up release toolchain
+description: Install MoonBit and resolved test runtimes on a hosted runner
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+        echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+        (Join-Path $env:USERPROFILE '.moon/bin') >> $env:GITHUB_PATH
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - shell: bash
+      run: |
+        git rev-parse HEAD
+        moon version
+        node --version
+        python --version

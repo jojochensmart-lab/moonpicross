@@ -1,112 +1,165 @@
-name: MoonPicross CI
-on: [push, pull_request, workflow_dispatch]
+name: MoonPicross release validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      reference_b64:
+        description: LZMA and base64 encoded local canonical source ZIP
+        required: true
+        type: string
+      reference_sha256:
+        description: Expected SHA256 of the original local ZIP
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  windows-core:
+    runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install MoonBit on Linux
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
-          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-      - name: Install MoonBit on Windows
-        if: runner.os == 'Windows'
+      - uses: ./.github/actions/setup-ci
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Windows Native
         shell: pwsh
         run: |
-          irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
-          (Join-Path $env:USERPROFILE '.moon/bin') >> $env:GITHUB_PATH
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Record candidate revision and runtime versions
+          moon build --target native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          moon test --target native
+          exit $LASTEXITCODE
+      - run: moon check --target wasm-gc
+      - run: moon build --target wasm-gc
+      - run: moon test --target wasm-gc
+      - run: moon test --target js
+      - run: moon run examples/solve --target wasm-gc
+      - run: moon run examples/unique --target wasm-gc
+      - run: moon run examples/generate --target wasm-gc
+      - name: Build and verify core release archives
+        shell: pwsh
         run: |
-          git rev-parse HEAD
-          moon version
-          python --version
-          node --version
-      - run: python tests/oracle.py
+          moon package --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 tests/package_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 scripts/release-evidence.py prepare --label windows --raw _build/publish/jojochensmart-lab-moonpicross-0.2.0.zip --out _build/core
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 tests/package_smoke.py --canonical _build/core/windows-v020-source.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 scripts/reconcile-release.py seal _build/core --label windows
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-v020-core
+          path: _build/core/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+  linux-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ci
+      - run: python -X utf8 tests/oracle.py
       - run: moon fmt --check
       - run: moon check --target wasm-gc
       - run: moon build --target wasm-gc
       - run: moon test --target wasm-gc
       - run: moon test --target js
       - run: moon run examples/solve --target wasm-gc
-      - run: moon run examples/generate --target wasm-gc
       - run: moon run examples/unique --target wasm-gc
+      - run: moon run examples/generate --target wasm-gc
       - run: moon run demo --target wasm-gc --release
-      - name: Independently certify generation witnesses
-        shell: pwsh
+      - name: Verify seeded generator witnesses
+        shell: bash
         run: |
           moon run demo --target wasm-gc --release -- stability > _build/stability.csv
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 tests/stability_audit.py _build/stability.csv
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-      - name: Windows Native
-        if: runner.os == 'Windows'
+      - name: Build and verify core release archives
         shell: pwsh
         run: |
-          moon build --target native
+          moon package --list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          moon test --target native
-      - run: moon package --list
-      - run: python tests/package_smoke.py
-      - name: Prepare and test core archives
-        shell: pwsh
-        run: |
-          $label = if ($env:RUNNER_OS -eq 'Windows') { 'windows' } else { 'linux' }
-          python -X utf8 scripts/release-evidence.py prepare --label $label --raw _build/publish/jojochensmart-lab-moonpicross-0.2.0.zip --out _build/release-evidence/core
+          python -X utf8 tests/package_smoke.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 tests/package_smoke.py --canonical "_build/release-evidence/core/$label-v020-source.zip"
+          python -X utf8 scripts/release-evidence.py prepare --label linux --raw _build/publish/jojochensmart-lab-moonpicross-0.2.0.zip --out _build/core
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 tests/package_smoke.py --canonical _build/core/linux-v020-source.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 scripts/reconcile-release.py seal _build/core --label linux
           exit $LASTEXITCODE
-      - name: Upload verified core archives
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ runner.os }}-v020-core-evidence
-          path: _build/release-evidence/core/*
+          name: linux-v020-core
+          path: _build/core/*
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+  studio:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: v020-studio
+          - os: windows-latest
+            artifact: v020-studio-windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ci
       - run: node scripts/build-studio.mjs
-      - name: Prepare Studio archive
-        id: studio_archive
+      - name: Check Studio bridge, browser and disk files
         shell: pwsh
         run: |
-          $label = if ($env:RUNNER_OS -eq 'Windows') { 'windows' } else { 'linux' }
-          python -X utf8 scripts/release-evidence.py prepare-studio --label $label --core _build/release-evidence/core --out _build/release-evidence/studio
-          exit $LASTEXITCODE
-      - run: node scripts/test-studio.mjs
-      - name: Offline Edge integration test
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/test-studio-edge.ps1
-      - name: Verify extracted Studio (browser and files)
-        shell: pwsh
-        run: |
-          $label = if ($env:RUNNER_OS -eq 'Windows') { 'windows' } else { 'linux' }
           if ($env:RUNNER_OS -eq 'Linux') {
             $env:MOONPICROSS_EDGE = (Get-Command google-chrome -ErrorAction Stop).Source
           }
-          python -X utf8 scripts/release-evidence.py verify-studio "_build/release-evidence/studio/$label-v020-studio.zip"
+          node scripts/test-studio.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-studio-files.mjs
           exit $LASTEXITCODE
-      - name: Upload built Studio archive for verification
-        if: ${{ !cancelled() && steps.studio_archive.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+      - name: Prepare verified Studio bundle
+        run: python -X utf8 scripts/reconcile-release.py studio _build/studio-evidence
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ runner.os }}-v020-studio-evidence
-          path: _build/release-evidence/studio/*
+          name: ${{ matrix.artifact }}
+          path: _build/studio-evidence/*
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+  reconcile:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [windows-core, linux-core]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-v020-core
+          path: _build/download/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-v020-core
+          path: _build/download/linux
+      - name: Verify real downloads and the local frozen ZIP
+        shell: bash
+        env:
+          REFERENCE_B64: ${{ inputs.reference_b64 }}
+          REFERENCE_SHA256: ${{ inputs.reference_sha256 }}
+        run: python -X utf8 scripts/reconcile-release.py audit --windows _build/download/windows --linux _build/download/linux --out _build/reconciliation
+      - name: Upload reconciliation records
+        if: ${{ !cancelled() && hashFiles('_build/reconciliation/audit.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: v020-manifests
+          path: _build/reconciliation/*
+          if-no-files-found: error
+          retention-days: 14
