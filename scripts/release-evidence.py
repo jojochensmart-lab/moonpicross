@@ -18,7 +18,7 @@ from release_zip import canonicalize, compare, normalized, read_zip  # noqa: E40
 STUDIO = ("studio/index.html", "studio/app.js", "studio/styles.css", "studio/engine.js", "LICENSE")
 KINDS = ("release", "source", "studio")
 SCRIPTS = ("scripts/release-evidence.py", "scripts/build-studio.mjs", "tests/release_zip.py",
-           "tests/package_smoke.py", ".moonignore", ".github/workflows/ci.yml")
+           "tests/package_smoke.py", "scripts/test-studio-files.mjs", ".moonignore", ".github/workflows/ci.yml")
 
 
 def sha(data):
@@ -55,17 +55,10 @@ def exercise_determinism(raw, target):
 def prepare(args):
     args.out.mkdir(parents=True, exist_ok=False)
     prefix = args.label + "-v020-"
-    raw, source, studio = [args.out / (prefix + kind + ".zip") for kind in KINDS]
+    raw, source = [args.out / (prefix + kind + ".zip") for kind in KINDS[:2]]
     shutil.copyfile(args.raw, raw)
     canonicalize(raw, source)
     exercise_determinism(raw, source)
-    with tempfile.TemporaryDirectory() as temp:
-        assets = Path(temp) / "studio-input.zip"
-        with ZipFile(assets, "x") as output:
-            for name in STUDIO:
-                output.write(ROOT / name, name)
-        canonicalize(assets, studio)
-
     def command(*argv):
         return subprocess.check_output(argv, cwd=ROOT, text=True).strip()
 
@@ -81,7 +74,7 @@ def prepare(args):
         "runner_image": os.environ.get("ImageOS"), "runner_image_version": os.environ.get("ImageVersion"),
 
         "determinism": "same input repeated and reversed order, timestamp, permissions and compression perturbed",
-        "archives": {kind: archive_manifest(path) for kind, path in zip(KINDS, (raw, source, studio))},
+        "archives": {kind: archive_manifest(path) for kind, path in zip(KINDS[:2], (raw, source))},
     }
     # The provenance hashes use Git blob bytes, independent of checkout EOL.
     evidence["scripts"] = {}
@@ -90,8 +83,24 @@ def prepare(args):
         if blob.replace(b"\r\n", b"\n") != (ROOT / name).read_bytes().replace(b"\r\n", b"\n"):
             raise ValueError(f"Uncommitted release script: {name}")
         evidence["scripts"][name] = sha(blob)
-    (args.out / (prefix + "manifest.json")).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+    (args.out / (prefix + "core-manifest.json")).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print(f"Prepared {args.label}: {source.name} {evidence['archives']['source']['sha256']}")
+
+
+def prepare_studio(args):
+    args.out.mkdir(parents=True, exist_ok=False)
+    prefix = args.label + "-v020-"
+    evidence = json.loads((args.core / (prefix + "core-manifest.json")).read_text(encoding="utf-8"))
+    studio = args.out / (prefix + "studio.zip")
+    with tempfile.TemporaryDirectory() as temp:
+        assets = Path(temp) / "studio-input.zip"
+        with ZipFile(assets, "x") as output:
+            for name in STUDIO:
+                output.write(ROOT / name, name)
+        canonicalize(assets, studio)
+    evidence["archives"]["studio"] = archive_manifest(studio)
+    (args.out / (prefix + "manifest.json")).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+    print(f"Prepared {args.label} Studio: {evidence['archives']['studio']['sha256']}")
 
 
 def bundle(directory, label):
@@ -176,6 +185,10 @@ if __name__ == "__main__":
     p.add_argument("--label", choices=("windows", "linux", "local"), required=True)
     p.add_argument("--raw", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p = sub.add_parser("prepare-studio")
+    p.add_argument("--label", choices=("windows", "linux", "local"), required=True)
+    p.add_argument("--core", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
     c = sub.add_parser("compare")
     for label in ("windows", "linux", "local"):
         c.add_argument("--" + label, type=Path, required=True)
@@ -184,6 +197,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(args)
+    elif args.action == "prepare-studio":
+        prepare_studio(args)
     elif args.action == "verify-studio":
         verify_studio(args)
     else:

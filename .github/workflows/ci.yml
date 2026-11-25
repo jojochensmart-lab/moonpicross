@@ -52,15 +52,6 @@ jobs:
           moon run demo --target wasm-gc --release -- stability > _build/stability.csv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 tests/stability_audit.py _build/stability.csv
-      - run: node scripts/build-studio.mjs
-      - run: node scripts/test-studio.mjs
-      - name: Offline Edge integration test
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/test-studio-edge.ps1
-      - name: Edge file selection and disk download
-        if: runner.os == 'Windows'
-        run: node scripts/test-studio-files.mjs
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - name: Windows Native
@@ -72,24 +63,50 @@ jobs:
           moon test --target native
       - run: moon package --list
       - run: python tests/package_smoke.py
-      - name: Prepare release evidence
+      - name: Prepare and test core archives
         shell: pwsh
         run: |
           $label = if ($env:RUNNER_OS -eq 'Windows') { 'windows' } else { 'linux' }
-          python -X utf8 scripts/release-evidence.py prepare --label $label --raw _build/publish/jojochensmart-lab-moonpicross-0.2.0.zip --out _build/release-evidence
+          python -X utf8 scripts/release-evidence.py prepare --label $label --raw _build/publish/jojochensmart-lab-moonpicross-0.2.0.zip --out _build/release-evidence/core
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 tests/package_smoke.py --canonical "_build/release-evidence/$label-v020-source.zip"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 tests/package_smoke.py --canonical "_build/release-evidence/core/$label-v020-source.zip"
+          exit $LASTEXITCODE
+      - name: Upload verified core archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}-v020-core-evidence
+          path: _build/release-evidence/core/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - run: node scripts/build-studio.mjs
+      - name: Prepare Studio archive
+        id: studio_archive
+        shell: pwsh
+        run: |
+          $label = if ($env:RUNNER_OS -eq 'Windows') { 'windows' } else { 'linux' }
+          python -X utf8 scripts/release-evidence.py prepare-studio --label $label --core _build/release-evidence/core --out _build/release-evidence/studio
+          exit $LASTEXITCODE
+      - run: node scripts/test-studio.mjs
+      - name: Offline Edge integration test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-studio-edge.ps1
+      - name: Verify extracted Studio (browser and files)
+        shell: pwsh
+        run: |
+          $label = if ($env:RUNNER_OS -eq 'Windows') { 'windows' } else { 'linux' }
           if ($env:RUNNER_OS -eq 'Linux') {
             $env:MOONPICROSS_EDGE = (Get-Command google-chrome -ErrorAction Stop).Source
           }
-          python -X utf8 scripts/release-evidence.py verify-studio "_build/release-evidence/$label-v020-studio.zip"
+          python -X utf8 scripts/release-evidence.py verify-studio "_build/release-evidence/studio/$label-v020-studio.zip"
           exit $LASTEXITCODE
-      - name: Upload verified release evidence
+      - name: Upload built Studio archive for verification
+        if: ${{ !cancelled() && steps.studio_archive.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ runner.os }}-v020-release-evidence
-          path: _build/release-evidence/*
+          name: ${{ runner.os }}-v020-studio-evidence
+          path: _build/release-evidence/studio/*
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

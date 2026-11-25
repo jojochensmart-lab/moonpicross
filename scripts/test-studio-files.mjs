@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +13,7 @@ async function waitFor(check, label = "browser response") {
       const result = await check();
       if (result) return result;
     } catch (error) {
-      if (error.code !== "ENOENT" && !(error instanceof TypeError)) throw error;
+      if (error.code !== "ENOENT" && !(error instanceof TypeError) && error.name !== "TimeoutError") throw error;
     }
     await delay(100);
   } while (Date.now() < deadline);
@@ -46,16 +47,21 @@ try {
     if (browser.exitCode !== null) throw new Error("Browser exited before DevTools started: " + browser.exitCode);
     return (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0];
   });
-  const page = await waitFor(async () => (await (await fetch("http://127.0.0.1:" + port + "/json/list"))
-    .json()).find(target => target.url.endsWith("/studio/index.html")));
+  const page = await waitFor(async () => {
+    if (browser.exitCode !== null) throw new Error("Browser exited before DevTools target discovery: " + browser.exitCode);
+    const response = await fetch("http://127.0.0.1:" + port + "/json/list",
+      {signal: AbortSignal.timeout(3000)});
+    return (await response.json()).find(target => target.url.endsWith("/studio/index.html"));
+  }, "Studio DevTools target");
   socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((done, fail) => {
-    socket.addEventListener("open", done, { once: true });
-    socket.addEventListener("error", fail, { once: true });
-  });
+  await once(socket, "open", {signal: AbortSignal.timeout(10000)});
   let id = 0;
   const pending = new Map();
   const events = new Map();
+  socket.addEventListener("close", () => {
+    for (const finish of pending.values()) finish({error: {message: "DevTools socket closed"}});
+    pending.clear();
+  });
   socket.addEventListener("message", event => {
     const msg = JSON.parse(event.data);
     if (msg.id) {
@@ -147,6 +153,14 @@ try {
   assert.equal(await evaluate("document.querySelector('#undo').disabled && document.querySelectorAll('.black,.white').length === 0"), true);
   console.log("Edge verified disk import, disk export/re-import, malformed files, 20x20 controls and refresh: " + folder);
 } finally {
+  if (socket?.readyState === WebSocket.OPEN && browser.exitCode === null) {
+    try {
+      socket.send(JSON.stringify({id: -1, method: "Browser.close"}));
+      await once(browser, "exit", {signal: AbortSignal.timeout(2500)});
+    } catch {
+      // A stalled or already disconnected browser falls back to terminating our child.
+    }
+  }
+  if (browser.exitCode === null && browser.signalCode === null) browser.kill();
   socket?.close();
-  browser.kill();
 }
