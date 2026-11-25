@@ -2,6 +2,7 @@
 import argparse
 import base64
 import json
+from importlib.util import module_from_spec, spec_from_file_location
 import lzma
 import os
 from pathlib import Path
@@ -17,6 +18,17 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from release_zip import canonicalize, compare, normalized, read_zip, sha
+
+
+def release_tools():
+    spec = spec_from_file_location("release_evidence", ROOT / "scripts/release-evidence.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return set(module.SCRIPTS)
+
+
+def checkout_sha():
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
 
 def digest(path):
@@ -92,8 +104,9 @@ def verify(folder, label):
     meta=json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
     if meta["label"] != label or not meta.get("tests"):
         raise ValueError(f"Unexpected provenance in {label}")
-    expected = os.environ.get("GITHUB_SHA") or subprocess.check_output(
-        ["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+    expected = checkout_sha()
+    if expected != os.environ.get("GITHUB_SHA", expected) or set(meta["scripts"]) != release_tools():
+        raise ValueError(f"Unexpected checkout or tracked tool inventory in {label}")
     if meta["commit"] != expected:
         raise ValueError(f"Checkout SHA mismatch in {label}")
     for path, expected_hash in meta["scripts"].items():
@@ -143,6 +156,8 @@ def detailed(left,right,root,key):
         name=item["path"]
         if digest(pair/"left"/name) != item["left_sha256"] or digest(pair/"right"/name) != item["right_sha256"]:
             raise ValueError(f"Extracted member mismatch: {name}")
+        item["left_size"] = (pair / "left" / name).stat().st_size
+        item["right_size"] = (pair / "right" / name).stat().st_size
         item["left_compressed_sha256"]=raw_l[name]
         item["right_compressed_sha256"]=raw_r[name]
         item["cause"] = ("unexplained-content" if not item["equal_after_lf"] else
@@ -174,7 +189,10 @@ def audit(args):
         if w["commit"] != l["commit"] or w["scripts"] != l["scripts"] or w["moon"] != l["moon"]:
             raise ValueError("Runner commit, tool hashes or Moon version differ")
         reference=args.out/"local-reference.zip"
-        decode_reference(args,reference)
+        with tempfile.TemporaryDirectory() as scratch:
+            validated = Path(scratch) / reference.name
+            decode_reference(args, validated)
+            reference.write_bytes(validated.read_bytes())
         wr=args.windows/"windows-v020-release.zip"
         lr=args.linux/"linux-v020-release.zip"
         ws=args.windows/"windows-v020-source.zip"
@@ -182,7 +200,9 @@ def audit(args):
         comparisons={}
         with tempfile.TemporaryDirectory() as scratch:
             for key,left,right in (("runner-original",wr,lr),("runner-canonical",ws,ls),
-                                   ("windows-local",ws,reference),("linux-local",ls,reference)):
+                                   ("windows-local",ws,reference),("linux-local",ls,reference),
+                                   ("windows-original-local",wr,reference),
+                                   ("linux-original-local",lr,reference)):
                 comparisons[key]=detailed(left,right,Path(scratch),key)
         exact=digest(ws)==digest(ls)==digest(reference)
         explained=all(not p["left_only"] and not p["right_only"] and
@@ -194,6 +214,20 @@ def audit(args):
     except Exception as error:
         result={"status":"fail", "error":str(error)}
     (args.out/"audit.json").write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
+    names = ["audit.json"]
+    if (args.out / "local-reference.zip").is_file():
+        names.append("local-reference.zip")
+    manifest = {
+        "commit": checkout_sha(),
+        "moon": result.get("windows", {}).get("moon"),
+        "environment": {"os": platform.system(), "arch": platform.machine(),
+                        "runner_image": os.environ.get("ImageVersion"),
+                        "python": platform.python_version()},
+        "tests": {"reconciliation": result["status"]},
+        "files": {name: digest(args.out / name) for name in names},
+    }
+    (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (args.out / "SHA256SUMS").write_text(checksums(args.out, [*names, "manifest.json"]), encoding="utf-8")
     print(result["status"],result.get("error","cross-platform package reconciliation"))
     return 0 if result["status"]=="pass" else 1
 
