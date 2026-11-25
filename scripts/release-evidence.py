@@ -148,21 +148,25 @@ def reconcile(args):
 
 
 def verify_studio(args):
-    with tempfile.TemporaryDirectory() as temp:
-        stage = Path(temp)
-        members, _, _ = read_zip(args.zip)
-        if set(members) != set(STUDIO):
-            raise ValueError("Unexpected Studio archive contents")
-        for name, data in members.items():
-            path = stage / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        scripts = stage / "scripts"
-        scripts.mkdir()
-        for name in ("test-studio.mjs", "test-studio-files.mjs"):
-            shutil.copyfile(ROOT / "scripts" / name, scripts / name)
-        subprocess.run(["node","scripts/test-studio.mjs"], cwd=stage, check=True)
-        subprocess.run(["node","scripts/test-studio-files.mjs"], cwd=stage, check=True)
+    scratch = ROOT / "_build"
+    scratch.mkdir(exist_ok=True)
+    # Keep browser profiles and captures outside the upload tree on failure.
+    # Chromium child processes can keep profile files open after the probe exits.
+    stage = Path(tempfile.mkdtemp(prefix="studio-archive-probe-", dir=scratch))
+    print(f"Studio archive probe: {stage}", flush=True)
+    members, _, _ = read_zip(args.zip)
+    if set(members) != set(STUDIO):
+        raise ValueError("Unexpected Studio archive contents")
+    for name, data in members.items():
+        path = stage / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    scripts = stage / "scripts"
+    scripts.mkdir()
+    for name in ("test-studio.mjs", "test-studio-files.mjs"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    subprocess.run(["node","scripts/test-studio.mjs"], cwd=stage, check=True)
+    subprocess.run(["node","scripts/test-studio-files.mjs"], cwd=stage, check=True)
 
 
 if __name__ == "__main__":

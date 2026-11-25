@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-async function waitFor(check) {
+async function waitFor(check, label = "browser response") {
   const deadline = Date.now() + 15000;
   do {
     try {
@@ -16,7 +16,7 @@ async function waitFor(check) {
     }
     await delay(100);
   } while (Date.now() < deadline);
-  throw new Error("Timed out waiting for Edge");
+  throw new Error("Timed out waiting for " + label);
 }
 
 const edge = process.env.MOONPICROSS_EDGE ?? join(process.env["ProgramFiles(x86)"],
@@ -29,17 +29,21 @@ const source = join(folder, "source.json");
 const puzzle = { version: 1, rows: [[2]], cols: [[1], [1]] };
 await writeFile(source, JSON.stringify(puzzle));
 const profile = join(folder, "profile");
+const runnerFlags = process.platform === "linux" && process.env.GITHUB_ACTIONS === "true"
+  ? ["--no-sandbox", "--disable-dev-shm-usage"] : [];
 const browser = spawn(edge, [
+  ...runnerFlags,
   "--headless=new", "--no-first-run", "--disable-background-networking",
   "--remote-debugging-port=0", "--user-data-dir=" + profile,
   pathToFileURL(resolve("studio/index.html")).href
-], { windowsHide: true, stdio: "ignore" });
+], { windowsHide: true, stdio: ["ignore", "ignore", "inherit"] });
 let socket;
 let launchError;
 browser.on("error", error => { launchError = error; });
 try {
   const port = await waitFor(async () => {
     if (launchError) throw launchError;
+    if (browser.exitCode !== null) throw new Error("Browser exited before DevTools started: " + browser.exitCode);
     return (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0];
   });
   const page = await waitFor(async () => (await (await fetch("http://127.0.0.1:" + port + "/json/list"))
@@ -79,7 +83,10 @@ try {
   }
   async function evaluate(expression) {
     const answer = await send("Runtime.evaluate", { expression, returnByValue: true });
-    if (answer.exceptionDetails) throw new Error(answer.exceptionDetails.text);
+    if (answer.exceptionDetails) {
+      const details = answer.exceptionDetails;
+      throw new Error(details.exception?.description ?? details.text);
+    }
     return answer.result.value;
   }
   await send("Page.enable");
@@ -97,6 +104,7 @@ try {
   const cellCount = count => waitFor(() => evaluate("document.querySelectorAll('#board .cell').length === " + count));
   const status = fragment => waitFor(() => evaluate("document.querySelector('#status').textContent.includes(" +
     JSON.stringify(fragment) + ")"));
+  await waitFor(() => evaluate("document.readyState === \"complete\" && !!document.querySelector(\"#load\") && document.querySelectorAll(\"#board .cell\").length === 25"), "initial Studio page and controls");
   await chooseFile(source);
   await cellCount(2);
   await evaluate("document.querySelector('#save').click()");
