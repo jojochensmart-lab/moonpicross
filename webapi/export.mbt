@@ -5,13 +5,19 @@ fn error(message : String) -> String {
 
 ///|
 pub fn solve_puzzle(source : String) -> String {
+  analyze_puzzle(source, true)
+}
+
+///|
+pub fn analyze_puzzle(source : String, trace : Bool) -> String {
   if source.length() > 32768 {
     return error("Puzzle file exceeds 32 KiB.")
   }
   match @core.Puzzle::from_json(source) {
     Err(e) => error(@debug.to_string(e))
     Ok(puzzle) => {
-      let result = puzzle.solve(@core.Limits::default(), trace=1000).unwrap()
+      let limit = if trace { 1000 } else { 0 }
+      let result = puzzle.solve(@core.Limits::default(), trace=limit).unwrap()
       Json::object({
         "puzzle": puzzle.to_json(),
         "status": Json(@debug.to_string(result.status)),
@@ -29,7 +35,16 @@ pub fn solve_puzzle(source : String) -> String {
 
 ///|
 pub fn derive_puzzle(size : Int32, bits : String) -> String {
-  if size < 1 || size > 15 || bits.length() != size * size {
+  if size > 15 {
+    return error("Invalid grid dimensions.")
+  }
+  derive_grid(size, size, bits)
+}
+
+///|
+pub fn derive_grid(width : Int32, height : Int32, bits : String) -> String {
+  if width < 1 || width > 30 || height < 1 || height > 30 ||
+    bits.length() != width * height {
     return error("Invalid grid dimensions.")
   }
   let cells = []
@@ -40,7 +55,7 @@ pub fn derive_puzzle(size : Int32, bits : String) -> String {
       _ => return error("Expected binary cells.")
     }
   }
-  match @core.Puzzle::from_grid({ height: size, width: size, cells, }) {
+  match @core.Puzzle::from_grid({ height, width, cells, }) {
     Ok(puzzle) => puzzle.to_json().stringify()
     Err(e) => error(@debug.to_string(e))
   }

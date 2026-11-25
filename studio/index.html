@@ -1,29 +1,141 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MoonPicross Studio</title><link rel="stylesheet" href="styles.css"></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MoonPicross Studio</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
 <body>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="#library"><span class="logo" aria-hidden="true">◩</span> MoonPicross <span class="brand-sub">Studio</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#library" data-route="library">Library</a>
+      <a href="#create" data-route="create">Create</a>
+      <a href="#records" data-route="records">Records</a>
+      <a href="#settings" data-route="settings">Settings</a>
+    </nav>
+  </div>
+</header>
 <main>
-  <header><h1>MoonPicross Studio</h1><p>Play, verify and create nonograms offline.</p></header>
-  <section class="tools" aria-label="Puzzle tools">
-    <button id="sample">Load example</button><button id="reset">Clear marks</button>
-    <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
-    <button id="check">Check marks</button>
-    <button id="solve" class="primary">Solve and verify</button>
-    <button id="save">Export JSON</button><label class="file">Import JSON <input id="load" type="file" accept=".json,application/json"></label>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <section id="library-page" data-page>
+    <div class="hero">
+      <div>
+        <h1>Nonogram library</h1>
+        <p>Fill the grid using the row and column clues. Pick a puzzle to start, or make one of your own.</p>
+        <button class="primary" id="resume" hidden>Resume last game</button>
+        <button class="secondary" id="sample">Play the starter puzzle</button>
+      </div>
+      <div id="hero-art" aria-hidden="true"></div>
+    </div>
+    <div class="section-title">
+      <h2>Puzzles</h2>
+      <div class="filters">
+        <label for="search">Search</label><input id="search" type="search" placeholder="Puzzle name">
+        <label for="dimension">Size</label>
+        <select id="dimension"><option value="">All sizes</option><option>5 × 5</option><option>10 × 10</option><option>15 × 15</option><option>20 × 20</option><option value="other">Other sizes</option></select>
+        <label for="category">Category</label>
+        <select id="category"><option value="">All categories</option><option>Shapes</option><option>Symbols</option><option>Nature</option><option>Objects</option><option>Custom</option></select>
+        <label class="check"><input type="checkbox" id="favorites-only"> Favorites</label>
+      </div>
+    </div>
+    <h3>Built-in puzzles</h3><div id="builtins" class="cards"></div>
+    <div class="section-title custom-title"><h3>My puzzles</h3><a class="button" href="#create">New puzzle</a></div>
+    <div id="custom" class="cards"></div>
+    <h3>Recently played</h3><ul id="recent" class="recent"></ul>
   </section>
-  <p id="controls">Arrow keys move between cells. Space cycles marks. X and right-click toggle a white mark.</p>
-  <div id="board-shell"><div id="board" aria-label="Nonogram grid"></div></div>
-  <p id="status" role="status"></p>
-  <section class="tools" aria-label="Creation tools">
-    <label>Size <input id="size" type="number" min="5" max="15" value="5"></label>
-    <label>Seed <input id="seed" type="number" min="0" max="4294967295" value="7"></label>
-    <label>Difficulty <select id="level"><option value="">Any</option><option>Easy</option><option>Normal</option><option>Hard</option><option>Expert</option></select></label>
-    <button id="generate">Generate unique puzzle</button><button id="edit">Start blank editor</button><button id="derive" disabled>Apply clues from drawing</button>
+
+  <section id="play-page" data-page hidden>
+    <div class="section-title"><div><a class="back" href="#library">← Library</a><h1 id="game-title"></h1><p id="game-info"></p></div><time id="clock">0:00</time></div>
+    <div class="game-layout">
+      <div class="surface board-panel">
+        <div class="toolbar" aria-label="Board controls">
+          <button id="fill-mode" aria-pressed="true">■ Fill</button>
+          <button id="cross-mode" aria-pressed="false">× Mark empty</button>
+          <button id="reset">Restart</button>
+          <button id="undo">Undo</button><button id="redo">Redo</button>
+          <button id="hint">Hint</button><button id="check">Check marks</button>
+        </div>
+        <div id="board-shell"><div id="board" aria-label="Nonogram board"></div></div>
+        <p id="status" class="status" role="status"></p>
+        <p id="controls" class="muted">Arrow keys move. Space marks with the selected tool. X or right-click marks an empty cell.</p>
+      </div>
+      <aside class="surface side-panel">
+        <h2>This game</h2><dl id="game-tallies"></dl>
+        <button id="solve">Analyze and preview solution</button>
+        <button id="save">Export puzzle</button>
+        <p id="metrics" class="muted"></p>
+        <details id="trace"><summary>Solver trace</summary><ol id="steps"></ol></details>
+      </aside>
+    </div>
   </section>
-  <section aria-label="Analysis"><p id="metrics"></p>
-    <details id="trace"><summary>Solver trace</summary><ol id="steps"></ol></details>
+
+  <section id="create-page" data-page hidden>
+    <div class="section-title"><div><h1>Puzzle workbench</h1><p>Draw a pattern, preview its clues and verify it has one solution.</p></div></div>
+    <div class="game-layout">
+      <div class="surface board-panel">
+        <div class="toolbar">
+          <label for="width">Width</label><input id="width" type="number" min="1" max="30" value="5">
+          <label for="height">Height</label><input id="height" type="number" min="1" max="30" value="5">
+          <button id="edit">New canvas</button>
+          <button id="draw-undo">Undo</button><button id="draw-redo">Redo</button>
+          <button id="derive">Preview clues</button>
+        </div>
+        <div id="draw-shell"><div id="drawing" aria-label="Drawing canvas"></div></div>
+        <div id="preview-section" hidden><h2>Clue preview</h2><div id="preview-shell"><div id="preview" aria-label="Clue preview"></div></div></div>
+        <p id="create-status" class="status" role="status"></p>
+      </div>
+      <aside class="surface side-panel create-panel">
+        <label for="puzzle-name">Puzzle name</label><input id="puzzle-name" maxlength="80" placeholder="Untitled puzzle">
+        <label for="description">Description</label><textarea id="description" maxlength="500" rows="3"></textarea>
+        <button id="verify">Check uniqueness</button>
+        <div class="toolbar"><button class="primary" id="save-custom" disabled>Save puzzle</button><button id="export-custom" disabled>Export JSON</button></div>
+        <label class="file button">Import puzzle <input id="load" type="file" accept=".json,application/json"></label>
+        <p id="create-metrics" class="muted"></p>
+        <details>
+          <summary>Generate from a seed</summary>
+          <label for="size">Square size</label><input id="size" type="number" min="5" max="15" value="5">
+          <label for="seed">Seed</label><input id="seed" type="number" min="0" max="4294967295" value="7">
+          <label for="level">Search complexity</label>
+          <select id="level"><option value="">Any</option><option>Easy</option><option>Normal</option><option>Hard</option><option>Expert</option></select>
+          <button id="generate">Generate</button>
+        </details>
+      </aside>
+    </div>
+  </section>
+
+  <section id="records-page" data-page hidden>
+    <h1>Play records</h1><p>Completion history on this browser, including time, errors, hints and undos.</p>
+    <div id="results" class="results"></div>
+  </section>
+
+  <section id="settings-page" data-page hidden>
+    <h1>Settings and help</h1>
+    <div class="settings-grid">
+      <section class="surface">
+        <h2>Appearance</h2><label for="theme">Theme</label><select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select>
+      </section>
+      <section class="surface">
+        <h2>Your data</h2><p>Puzzles, game progress, favorites, records and settings stay in this browser. Keep a backup if you clear site data or move the Studio.</p>
+        <button id="backup">Download backup</button>
+        <label class="file button">Restore backup <input id="restore" type="file" accept=".json,application/json"></label>
+        <button id="apply-backup" hidden>Replace local data with this backup</button>
+      </section>
+      <section class="surface help">
+        <h2>How to play</h2>
+        <p>Each clue lists the sizes of consecutive filled groups, separated by at least one empty square. Mark every cell to finish.</p>
+        <p>On touch screens, choose Fill or Mark empty before tapping. Keyboard users can use arrows, Space, X, Ctrl/⌘+Z for undo and Ctrl/⌘+Shift+Z for redo.</p>
+        <p>An error is one explicit mark that disagrees with the verified solution. Retracting or redoing a mark adds no error. A hint reveals one cell. Time counts while the active board is visible.</p>
+        <p>Algorithm complexity counts solver work. Structure describes the board and clue groups. Personal performance comes from your play history.</p>
+      </section>
+    </div>
   </section>
 </main>
-<script src="engine.js"></script><script src="app.js"></script>
-</body></html>
+<script src="engine.js"></script>
+<script src="catalog.js"></script>
+<script src="storage.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

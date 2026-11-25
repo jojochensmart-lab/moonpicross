@@ -1,299 +1,711 @@
 "use strict";
-const sample = {version:1, rows:[[1],[3],[5],[3],[1]], cols:[[1],[3],[5],[3],[1]]};
+
 const $ = id => document.getElementById(id);
-const parse = JSON.parse;
-let puzzle = sample, marks = [], cells = [], editing = false;
-let undo = [], redo = [], rowLabels = [], colLabels = [];
-const historyLimit = 100;
+const engine = (fn, ...args) => JSON.parse(globalThis[fn](...args));
+const validate = raw => {
+  const result = engine("validate_puzzle", raw);
+  if (result.error) throw Error(result.error);
+  return result.puzzle;
+};
+const builtins = builtInCatalog(engine);
+const blankMarks = (width, height) => Array(width * height).fill(-1);
+const formatTime = ms => {
+  const seconds = Math.floor(ms / 1000);
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+};
+const dimensions = puzzle => `${puzzle.cols.length} × ${puzzle.rows.length}`;
+const statusText = {
+  Unique:"Unique solution", Multiple:"Multiple solutions", NoSolution:"No solution",
+  Budget:"Search budget reached. Uniqueness is unknown."
+};
+let state = freshState(), route = "", routeVersion = 0, pendingBackup;
+let game, drawing, gameGrid, drawGrid, activeSince = null, tool = 1;
+let backupRequest = 0;
 
-function historyButtons() {
-  $("undo").disabled = undo.length === 0;
-  $("redo").disabled = redo.length === 0;
+function feedback(id, text, kind = "") {
+  const node = $(id);
+  node.textContent = text;
+  node.classList.toggle("error", kind === "error");
+  node.classList.toggle("success", kind === "success");
+  if (id === "notice") node.hidden = !text;
 }
-function updateMarks(next) {
-  if (next.every((value, index) => value === marks[index])) return;
-  remember(undo);
-  redo = [];
-  marks = next;
-  refresh();
-}
-function remember(stack) {
-  if (stack.length >= historyLimit) stack.shift();
-  stack.push(marks);
-}
-function restore(from, into) {
-  if (!from.length) return;
-  remember(into);
-  marks = from.pop();
-  refresh();
-}
-function refresh() {
-  cells.forEach((_, index) => paint(index));
-  historyButtons();
-  checkComplete();
-}
-function moveFocus(event, index) {
-  const width = puzzle.cols.length;
-  const col = index % width;
-  const movement = {
-    ArrowLeft: col > 0 ? -1 : 0,
-    ArrowRight: col + 1 < width ? 1 : 0,
-    ArrowUp: -width,
-    ArrowDown: width
-  };
-  if (event.key.toLowerCase() === "x") {
-    event.preventDefault();
-    cells[index].dispatchEvent(new MouseEvent("contextmenu", {cancelable:true}));
-  } else if (Object.hasOwn(movement, event.key)) {
-    event.preventDefault();
-    cells[index + movement[event.key]]?.focus();
+function store(next = state) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    return true;
+  } catch {
+    feedback("notice", "Local storage is unavailable or full. Keep the tab open and download a backup.", "error");
+    return false;
   }
 }
-function highlight(index) {
-  const width = puzzle.cols.length;
-  rowLabels.forEach((label, i) => label.classList.toggle("active-line", i === Math.floor(index / width)));
-  colLabels.forEach((label, i) => label.classList.toggle("active-line", i === index % width && index >= 0));
+try {
+  const raw = localStorage.getItem(storageKey);
+  if (raw) state = verifyState(JSON.parse(raw), builtins, validate);
+} catch {
+  feedback("notice", "Saved data could not be read. Restore a Studio backup in Settings.", "error");
 }
-const run = (fn, ...args) => parse(globalThis[fn](...args));
-function message(text) { $("status").textContent = text; }
-function showAnalysis(report, ms) {
-  $("metrics").textContent = report ? [
-    report.level, report.nodes + " nodes", report.rounds + " rounds",
-    report.candidates + " candidates", ms.toFixed(1) + " ms"
-  ].join(" · ") : "";
+
+let worker;
+let jobId = 0;
+const jobs = new Map();
+function stopWorker(message) {
+  worker?.terminate();
+  worker = undefined;
+  for (const job of jobs.values()) job.fail(Error(message));
+  jobs.clear();
 }
-function label(content) {
-  const span = document.createElement("span");
-  span.className = "clue";
-  span.textContent = content;
-  $("board").append(span);
-  return span;
-}
-function paint(i) {
-  const state = marks[i], cell = cells[i];
-  cell.className = "cell " + ({1:"black",0:"white"}[state] ?? "");
-  cell.textContent = state === 0 ? "×" : "";
-  cell.setAttribute("aria-label", "Row " + (Math.floor(i / puzzle.cols.length) + 1) +
-    ", column " + (i % puzzle.cols.length + 1) + ", " +
-    ({1:"black",0:"white"}[state] ?? "unknown"));
-}
-function clues(line) {
-  return line.length ? line.join(" ") : "0";
-}
-function sameClues(bits, expected) {
-  const runs = Array.from(bits.join("").matchAll(/1+/g), match => match[0].length);
-  return runs.length === expected.length && runs.every((v,i) => v === expected[i]);
-}
-function checkComplete() {
-  if (editing) return;
-  const w = puzzle.cols.length, h = puzzle.rows.length;
-  const bit = (row,col) => Number(marks[row*w+col] === 1);
-  function matched(labels, hints, line) {
-    let count = 0;
-    hints.forEach((clue, i) => {
-      const ok = sameClues(line(i), clue);
-      labels[i].classList.toggle("satisfied", ok);
-      if (ok) count++;
+function compute(fn, ...args) {
+  return new Promise((resolve, reject) => {
+    if (!worker) {
+      const body = "const installMoonPicross = (" + globalThis.installMoonPicross.toString() + ");" + `
+        installMoonPicross();
+        self.onmessage = ({data:{id,fn,args}}) => {
+          try { self.postMessage({id,result:JSON.parse(self[fn](...args))}); }
+          catch (error) { self.postMessage({id,error:error.message}); }
+        };`;
+      const url = URL.createObjectURL(new Blob([body], {type:"text/javascript"}));
+      try { worker = new Worker(url); }
+      finally { URL.revokeObjectURL(url); }
+      worker.onmessage = ({data}) => {
+        const job = jobs.get(data.id);
+        if (!job) return;
+        jobs.delete(data.id);
+        if (data.error) job.fail(Error(data.error));
+        else job.done(data.result);
+      };
+      worker.onerror = () => stopWorker("The browser could not start the offline puzzle engine.");
+    }
+    const id = ++jobId;
+    const timeout = setTimeout(() => stopWorker("Puzzle calculation timed out. Try a smaller board."), 20000);
+    jobs.set(id, {
+      done: value => { clearTimeout(timeout); resolve(value); },
+      fail: error => { clearTimeout(timeout); reject(error); }
     });
-    return count;
-  }
-  const rows = matched(rowLabels, puzzle.rows, y => Array.from({length:w}, (_,x) => bit(y,x)));
-  const cols = matched(colLabels, puzzle.cols, x => Array.from({length:h}, (_,y) => bit(y,x)));
-  message(rows === h && cols === w ? "Puzzle completed." :
-    rows + "/" + h + " rows and " + cols + "/" + w + " columns match.");
-}
-function showPuzzle(next, edit = false) {
-  puzzle = next;
-  editing = edit;
-  $("derive").disabled = !edit;
-  $("check").disabled = edit;
-  $("solve").disabled = edit;
-  $("save").disabled = edit;
-  $("board").replaceChildren();
-  $("steps").replaceChildren();
-  showAnalysis(null, 0);
-  const w = next.cols.length, h = next.rows.length;
-  marks = Array(w*h).fill(-1); cells = [];
-  undo = []; redo = []; rowLabels = []; colLabels = [];
-  historyButtons();
-  $("board").style.gridTemplateColumns = "minmax(3rem,max-content) repeat(" + w + ",auto)";
-  label("");
-  colLabels = next.cols.map(col => label(edit ? "" : clues(col).replaceAll(" ","\n")));
-  for (let y=0; y<h; y++) {
-    rowLabels.push(label(edit ? "" : clues(next.rows[y])));
-    for (let x=0; x<w; x++) {
-      const i = y*w+x, cell = document.createElement("button");
-      cell.type = "button";
-      const mark = state => {
-        const next = marks.slice();
-        next[i] = state;
-        updateMarks(next);
-      };
-      cell.onkeydown = event => moveFocus(event, i);
-      cell.onfocus = () => highlight(i);
-      cell.onmouseenter = () => highlight(i);
-      cell.onclick = () => mark(marks[i] === -1 ? 1 : marks[i] === 1 ? 0 : -1);
-      cell.oncontextmenu = e => { e.preventDefault(); mark(marks[i] === 0 ? -1 : 0); };
-      cells.push(cell); $("board").append(cell); paint(i);
-    }
-  }
-  if (edit) message("Draw the black cells, then apply clues. Unmarked cells become white.");
-  else checkComplete();
-}
-function analyze(source) {
-  const t = performance.now();
-  const result = run("solve_puzzle",source);
-  return {result, ms: performance.now() - t};
-}
-function solve() {
-  const {result,ms} = analyze(JSON.stringify(puzzle));
-  if (result.error) { message(result.error); return; }
-  showAnalysis(result.difficulty,ms);
-  message(({Unique:"Unique solution",Multiple:"Multiple solutions; showing the first",
-    NoSolution:"No solution",Budget:"Budget reached; uniqueness unknown"})[result.status] ?? result.status);
-  if (result.first.length && result.status !== "Budget") {
-    updateMarks(result.first);
-    message(result.status === "Unique" ? "Unique solution shown." : "Multiple solutions; showing the first.");
-  }
-  const list = $("steps");
-  list.replaceChildren();
-  for (const step of result.steps) {
-    const item = document.createElement("li");
-    const line = step.kind === "column" ? step.line - puzzle.rows.length + 1 : step.line + 1;
-    item.textContent = [
-      "Depth " + step.depth, step.kind + (step.line >= 0 ? " " + line : ""),
-      step.candidates + " candidates", step.indices.map((n,i) =>
-        "(" + (Math.floor(n/puzzle.cols.length)+1) + "," + (n%puzzle.cols.length+1) + ")=" + step.values[i]
-      ).join(" ")
-    ].filter(Boolean).join(" · ");
-    list.append(item);
-  }
-  if (result.trace_truncated) {
-    const item = document.createElement("li"); item.textContent = "Trace reached its display cap."; list.append(item);
-  }
-}
-function importPuzzle(source) {
-  if (source.length > 32768) { message("Puzzle file exceeds 32 KiB."); return false; }
-  const result = run("validate_puzzle", source);
-  if (result.error) { message(result.error); return false; }
-  showPuzzle(result.puzzle);
-  return true;
-}
-function sizeValue() {
-  const n = Number($("size").value);
-  return Number.isInteger(n) && n>=5 && n<=15 ? n : 0;
-}
-$("sample").onclick = () => showPuzzle(sample);
-$("reset").onclick = () => updateMarks(marks.map(() => -1));
-$("undo").onclick = () => restore(undo, redo);
-$("redo").onclick = () => restore(redo, undo);
-$("check").onclick = checkComplete;
-document.addEventListener("keydown", event => {
-  if (!(event.ctrlKey || event.metaKey) || event.target.matches("input, select, textarea")) return;
-  if (event.key.toLowerCase() === "z") {
-    event.preventDefault();
-    if (event.shiftKey) restore(redo, undo);
-    else restore(undo, redo);
-  }
-});
-$("solve").onclick = solve;
-$("edit").onclick = () => {
-  const n=sizeValue();
-  if (!n) {message("Select an integer size from 5 to 15.");return;}
-  showPuzzle({version:1,rows:Array.from({length:n},()=>[]),cols:Array.from({length:n},()=>[])},true);
-};
-$("derive").onclick = () => {
-  const result = run("derive_puzzle",puzzle.rows.length,marks.map(v=>v===1?"1":"0").join(""));
-  if(result.error){message(result.error);return;} showPuzzle(result);
-};
-$("generate").onclick = () => {
-  const n=sizeValue(), seed=Number($("seed").value);
-  if(!n || !Number.isInteger(seed) || seed<0 || seed>4294967295){message("Check size and UInt32 seed.");return;}
-  const t=performance.now(), result=run("generate_puzzle",n,seed,$("level").value);
-  if(result.error){message("Generation ended: "+result.error);return;}
-  showPuzzle(result.puzzle); showAnalysis(result.difficulty,performance.now()-t);
-  message("Unique puzzle generated in "+result.attempts+" attempts.");
-};
-$("load").onchange = async event => {
-  const file=event.target.files[0];
-  if(file) {
-    try {
-      if (file.size > 32768) {
-        message("Puzzle file exceeds 32 KiB.");
-      } else {
-        const source = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-        importPuzzle(source);
-      }
-    } catch {
-      message("Unable to read the puzzle file as UTF-8.");
-    }
-  }
-  event.target.value="";
-};
-function exportText() { return JSON.stringify(puzzle,null,2); }
-$("save").onclick = () => {
-  const url=URL.createObjectURL(new Blob([exportText()],{type:"application/json"}));
-  const anchor=document.createElement("a"); anchor.href=url; anchor.download="moonpicross.json"; anchor.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-};
-showPuzzle(sample);
-if (location.search === "?probe") {
-  async function probe() {
-    const assert = (condition, reason) => { if (!condition) throw Error(reason); };
-    cells[0].click(); assert(marks[0] === 1, "black");
-    cells[0].click(); assert(marks[0] === 0, "white");
-    cells[0].click(); assert(marks[0] === -1, "unknown");
-    cells[0].dispatchEvent(new MouseEvent("contextmenu", {cancelable:true}));
-    assert(marks[0] === 0, "context menu white");
-    $("undo").click(); assert(marks[0] === -1, "undo");
-    $("redo").click(); assert(marks[0] === 0, "redo");
-    cells[0].focus();
-    cells[0].dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowRight"}));
-    assert(document.activeElement === cells[1] && colLabels[1].classList.contains("active-line"), "keyboard and clue highlight");
-    $("solve").click();
-    assert(marks.filter(value => value === 1).length === 13 && $("steps").children.length > 0, "solve and trace");
-
-    let download;
-    const click = HTMLAnchorElement.prototype.click;
-    try {
-      HTMLAnchorElement.prototype.click = function() {
-        download = {url:this.href, name:this.download};
-      };
-      $("save").click();
-    } finally {
-      HTMLAnchorElement.prototype.click = click;
-    }
-    assert(download?.name === "moonpicross.json", "export filename");
-    const exported = await (await fetch(download.url)).blob();
-    const input = $("load");
-    const load = async (contents) => {
-      const selection = new DataTransfer();
-      selection.items.add(new File([contents], "puzzle.json", {type:"application/json"}));
-      input.files = selection.files;
-      await input.onchange({target:input});
-    };
-    $("edit").click();
-    await load(exported);
-    assert(!editing && exportText() === await exported.text(), "file round trip");
-    await load(JSON.stringify({...sample, version:2}));
-    assert($("status").textContent.includes("UnsupportedVersion"), "invalid file");
-    await load(new Uint8Array([0xC3, 0x28]));
-    assert($("status").textContent.includes("UTF-8"), "malformed UTF-8");
-    assert(importPuzzle(JSON.stringify({version:1, rows:[[]], cols:[[]]})), "empty clue puzzle");
-    assert(document.querySelectorAll(".clue.satisfied").length === 2, "initial clue status");
-    $("edit").click(); cells[0].click(); $("derive").click();
-    assert(puzzle.rows[0][0] === 1, "derive");
-    $("seed").value = "7"; $("generate").click();
-    assert($("status").textContent.includes("Unique puzzle generated"), "generate");
-    $("size").value = 15; $("edit").click();
-    const shell = $("board-shell");
-    assert(cells.length === 225 && shell.scrollWidth > shell.clientWidth, "large grid scroll");
-    $("sample").click(); $("reset").click();
-    assert(marks.every(value => value === -1), "reset");
-    document.body.dataset.probe = "passed";
-  }
-  probe().catch(error => {
-    document.body.dataset.probe = error.message;
-    console.error(error);
+    worker.postMessage({id,fn,args});
   });
 }
+async function analyze(puzzle, trace = false) {
+  const start = performance.now();
+  const result = await compute("analyze_puzzle", JSON.stringify(puzzle), trace);
+  if (result.error) throw Error(result.error);
+  return {...result, ms: performance.now() - start};
+}
+function stats(puzzle, report) {
+  const groups = [...puzzle.rows, ...puzzle.cols].flat();
+  const black = puzzle.rows.flat().reduce((sum, size) => sum + size, 0);
+  const density = Math.round(100 * black / (puzzle.rows.length * puzzle.cols.length));
+  const structure = `${dimensions(puzzle)} · ${groups.length} clue groups · ${density}% filled`;
+  if (!report?.difficulty) return structure;
+  const d = report.difficulty;
+  return `${structure} · Solver: ${d.level}, ${d.nodes} nodes, ${d.backtracks} backtracks, ${d.rounds} rounds, ${d.candidates} candidates`;
+}
+
+function button(text, action) {
+  const node = document.createElement("button");
+  node.type = "button";
+  node.textContent = text;
+  node.onclick = action;
+  return node;
+}
+function element(tag, text, className = "") {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+function download(name, data) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"}));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function exportPuzzle(entry) {
+  const slug = entry.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  download((slug || "moonpicross") + ".json", {
+    ...entry.puzzle, name:entry.name, description:entry.description
+  });
+}
+async function readFile(file, limit) {
+  if (file.size > limit) throw Error(`File exceeds ${limit / 1024} KiB.`);
+  try { return new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer()); }
+  catch { throw Error("File is not valid UTF-8."); }
+}
+
+function allPuzzles() { return [...builtins, ...state.custom.map(entry => ({...entry, category:"Custom", icon:"✎"}))]; }
+function go(page, id) { location.hash = id ? page + "/" + id : page; }
+function paintLibrary() {
+  const query = $("search").value.trim().toLowerCase(), size = $("dimension").value, category = $("category").value;
+  const knownSizes = ["5 × 5", "10 × 10", "15 × 15", "20 × 20"];
+  $("builtins").replaceChildren();
+  $("custom").replaceChildren();
+  const entries = allPuzzles();
+  for (const entry of entries) {
+    const dim = dimensions(entry.puzzle);
+    const favorite = state.favorites.includes(entry.id);
+    if (query && ![entry.name, entry.description, entry.category].some(v => v.toLowerCase().includes(query))) continue;
+    if (category && entry.category !== category) continue;
+    if (size && (size === "other" ? knownSizes.includes(dim) : size !== dim)) continue;
+    if ($("favorites-only").checked && !favorite) continue;
+    const card = element("article", "", "card");
+    card.dataset.id = entry.id;
+    const head = element("div", "", "card-head");
+    const mark = button(favorite ? "★" : "☆", () => {
+      state.favorites = favorite ? state.favorites.filter(id => id !== entry.id) : [...state.favorites, entry.id];
+      store();
+      paintLibrary();
+      document.querySelector(`[data-id="${entry.id}"] .card-head button`)?.focus();
+    });
+    mark.setAttribute("aria-pressed", String(favorite));
+    mark.setAttribute("aria-label", `${favorite ? "Unfavorite" : "Favorite"} ${entry.name}`);
+    const icon = element("span", entry.icon, "icon");
+    icon.setAttribute("aria-hidden", "true");
+    head.append(icon, mark);
+    const activity = state.progress[entry.id] ? " · In progress" : state.completed.includes(entry.id) ? " · Completed" : "";
+    const actions = element("div", "", "toolbar");
+    actions.append(button(state.progress[entry.id] ? "Continue" : "Play", () => go("play", entry.id)));
+    if (entry.category === "Custom") {
+      actions.append(button("Edit", () => go("create", entry.id)), button("Export", () => exportPuzzle(entry)),
+        button("Delete", () => {
+          if (!confirm(`Delete “${entry.name}” and its saved progress? Play records will remain.`)) return;
+          state.custom = state.custom.filter(puzzle => puzzle.id !== entry.id);
+          for (const key of ["favorites", "recent", "completed"]) state[key] = state[key].filter(id => id !== entry.id);
+          delete state.progress[entry.id];
+          store();
+          paintLibrary();
+        }));
+    }
+    card.append(head, element("h4", entry.name), element("p", `${dim} · ${entry.category}${activity}`, "meta"),
+      element("p", entry.description), actions);
+    $(entry.category === "Custom" ? "custom" : "builtins").append(card);
+  }
+  for (const [id, empty] of [["builtins", "No built-in puzzle matches."], ["custom", "No matching custom puzzles."]]) {
+    if (!$(id).children.length) $(id).append(element("p", empty));
+  }
+  const recent = state.recent.slice(0, 6).map(id => {
+    const item = document.createElement("li");
+    item.append(button(entries.find(entry => entry.id === id).name, () => go("play", id)));
+    return item;
+  });
+  $("recent").replaceChildren(...(recent.length ? recent : [element("li", "No games played yet.")]));
+  const last = state.recent.find(id => state.progress[id]);
+  $("resume").hidden = !last;
+  $("resume").onclick = () => go("play", last);
+}
+
+function grid(container, width, height, clues, onMark) {
+  container.replaceChildren();
+  container.style.gridTemplateColumns = (clues ? "max-content " : "") + `repeat(${width},var(--cell))`;
+  const cells = [], rowLabels = [], colLabels = [];
+  function clue(line, kind) {
+    const span = element("span", line.length ? line.join(kind === "row" ? " " : "\n") : "0", "clue " + kind);
+    container.append(span);
+    return span;
+  }
+  if (clues) {
+    container.append(element("span", "", "clue"));
+    clues.cols.forEach(line => colLabels.push(clue(line, "column")));
+  }
+  function highlight(index) {
+    rowLabels.forEach((node, i) => node.classList.toggle("active-line", i === Math.floor(index / width)));
+    colLabels.forEach((node, i) => node.classList.toggle("active-line", i === index % width));
+  }
+  function focus(index) {
+    if (!cells[index]) return;
+    for (const [i, cell] of cells.entries()) cell.tabIndex = Number(index === i) - 1;
+    cells[index].focus();
+  }
+  for (let row = 0; row < height; row++) {
+    if (clues) rowLabels.push(clue(clues.rows[row], "row"));
+    for (let col = 0; col < width; col++) {
+      const index = row * width + col;
+      const node = onMark ? button("", () => onMark(index, null)) : element("span", "");
+      node.className = "cell" + ((row + 1) % 5 ? "" : " major-row") + ((col + 1) % 5 ? "" : " major-col");
+      if (onMark) {
+        node.tabIndex = index ? -1 : 0;
+        node.onfocus = () => highlight(index);
+        node.onpointerenter = () => highlight(index);
+        node.oncontextmenu = event => { event.preventDefault(); onMark(index, 0); };
+        node.onkeydown = event => {
+          const move = {ArrowLeft:col > 0 ? -1 : 0, ArrowRight:col < width - 1 ? 1 : 0,
+            ArrowUp:-width, ArrowDown:width};
+          if (Object.hasOwn(move, event.key)) {
+            event.preventDefault();
+            focus(index + move[event.key]);
+          } else if (event.key.toLowerCase() === "x") {
+            event.preventDefault();
+            onMark(index, 0);
+          }
+        };
+      }
+      cells.push(node);
+      container.append(node);
+    }
+  }
+  return {cells,rowLabels,colLabels,width,height,focus};
+}
+function paintGrid(board, marks, expected, flagged = -1, hinted = -1, reveal = false) {
+  for (const [i, cell] of board.cells.entries()) {
+    const mark = marks[i];
+    cell.classList.toggle("black", mark === 1);
+    cell.classList.toggle("white", mark === 0);
+    cell.classList.toggle("wrong", i === flagged || (reveal && mark !== -1 && mark !== expected[i]));
+    cell.classList.toggle("hinted", i === hinted);
+    cell.textContent = mark === 0 ? "×" : "";
+    cell.setAttribute("aria-label", `Row ${Math.floor(i / board.width) + 1}, column ${i % board.width + 1}, ${["unmarked","empty","filled"][mark + 1]}`);
+  }
+  if (expected) {
+    const blackMatch = i => (marks[i] === 1) === (expected[i] === 1);
+    board.rowLabels.forEach((label, y) => label.classList.toggle("satisfied",
+      Array.from({length:board.width}, (_, x) => blackMatch(y * board.width + x)).every(Boolean)));
+    board.colLabels.forEach((label, x) => label.classList.toggle("satisfied",
+      Array.from({length:board.height}, (_, y) => blackMatch(y * board.width + x)).every(Boolean)));
+  }
+}
+function remember(stack, marks) {
+  if (stack.length === 100) stack.shift();
+  stack.push(marks);
+}
+function restoreHistory(model, redo) {
+  const from = redo ? model.redo : model.undo;
+  if (!from.length) return false;
+  remember(redo ? model.undo : model.redo, model.marks);
+  model.marks = from.pop();
+  return true;
+}
+
+function elapsed() {
+  return Math.min(maxTime, (game?.elapsed ?? 0) + (activeSince === null ? 0 : performance.now() - activeSince));
+}
+function syncClock() {
+  if (game && route === "play") $("clock").textContent = formatTime(elapsed());
+}
+function pause() {
+  if (activeSince !== null) game.elapsed = Math.round(elapsed());
+  activeSince = null;
+}
+function resume() {
+  if (game && !game.done && !game.preview && !document.hidden && route === "play" && activeSince === null) {
+    activeSince = performance.now();
+  }
+}
+function saveProgress() {
+  if (!game || game.done) return;
+  const {entry, marks, errors, hints, undos} = game;
+  state.progress[entry.id] = {marks, errors, hints, undos, elapsed:Math.round(elapsed())};
+  store();
+}
+function newProgress(length) {
+  return {marks:Array(length).fill(-1), elapsed:0, errors:0, hints:0, undos:0};
+}
+function resetGame(entry, solution, saved) {
+  game = {entry, solution, ...(saved ?? newProgress(solution.length)),
+    undo:[], redo:[], flag:-1, hinted:-1, reveal:false, preview:null, done:false};
+  $("steps").replaceChildren();
+  $("metrics").textContent = stats(entry.puzzle);
+  gameGrid = grid($("board"), entry.puzzle.cols.length, entry.puzzle.rows.length, entry.puzzle, playMark);
+  resume();
+  renderGame();
+  completeGame();
+}
+function renderGame() {
+  const {entry,marks,solution,flag,hinted,reveal,preview,done,undo,redo,errors,hints,undos} = game;
+  paintGrid(gameGrid, preview ?? marks, solution, flag, hinted, reveal);
+  $("fill-mode").setAttribute("aria-pressed", String(tool === 1));
+  $("cross-mode").setAttribute("aria-pressed", String(tool === 0));
+  $("undo").disabled = done || Boolean(preview) || !undo.length;
+  $("redo").disabled = done || Boolean(preview) || !redo.length;
+  $("hint").disabled = $("check").disabled = done || Boolean(preview);
+  $("reset").disabled = $("solve").disabled = $("save").disabled = false;
+  $("solve").textContent = preview ? "Return to game" : "Analyze and preview solution";
+  $("game-tallies").replaceChildren(...Object.entries({Errors:errors,Hints:hints,Undos:undos}).flatMap(
+    ([name, count]) => [element("dt", name), element("dd", String(count))]));
+  $("game-info").textContent = stats(entry.puzzle);
+  syncClock();
+}
+function completeGame() {
+  if (game.done || !game.marks.every((value, i) => value === game.solution[i])) return false;
+  pause();
+  game.done = true;
+  const {entry, elapsed, errors, hints, undos} = game;
+  delete state.progress[entry.id];
+  const first = !state.completed.includes(entry.id);
+  if (first) state.completed.push(entry.id);
+  state.records.push({id:entry.id, name:entry.name, width:entry.puzzle.cols.length, height:entry.puzzle.rows.length,
+    elapsed, errors, hints, undos, first, completedAt:Date.now()});
+  if (state.records.length > recordLimit) state.records.shift();
+  store();
+  renderGame();
+  feedback("status", `Puzzle completed in ${formatTime(elapsed)}!`, "success");
+  return true;
+}
+function makeMove(index, value, hint = false) {
+  if (!game || game.done || game.preview || game.marks[index] === value) return;
+  remember(game.undo, game.marks);
+  game.redo = [];
+  game.marks = game.marks.slice();
+  game.marks[index] = value;
+  game.flag = game.hinted = -1;
+  const wrong = !hint && value !== -1 && value !== game.solution[index];
+  if (wrong) { game.errors++; game.flag = index; }
+  if (hint) { game.hints++; game.hinted = index; }
+  renderGame();
+  if (completeGame()) return;
+  feedback("status", wrong ? "That mark conflicts with the solution." : hint ? "One cell revealed." : "", wrong ? "error" : "");
+  saveProgress();
+}
+function playMark(index, force) {
+  if (!game || game.done || game.preview) return;
+  const mark = force ?? tool;
+  makeMove(index, game.marks[index] === mark ? -1 : mark);
+}
+async function startGame(entry, epoch) {
+  $("board").replaceChildren();
+  $("game-title").textContent = entry.name;
+  $("game-info").textContent = stats(entry.puzzle);
+  $("game-tallies").replaceChildren();
+  $("clock").textContent = "0:00";
+  $("metrics").textContent = "";
+  $("steps").replaceChildren();
+  for (const id of ["reset","undo","redo","hint","check","solve","save"]) $(id).disabled = true;
+  feedback("status", "Checking the puzzle…");
+  try {
+    const report = await analyze(entry.puzzle);
+    if (epoch !== routeVersion) return;
+    if (report.status !== "Unique") throw Error(statusText[report.status] ?? report.status);
+    feedback("status", "");
+    state.recent = [entry.id, ...state.recent.filter(id => id !== entry.id)];
+    resetGame(entry, report.first, state.progress[entry.id]);
+    $("metrics").textContent = stats(entry.puzzle, report);
+    saveProgress();
+  } catch (error) {
+    if (epoch === routeVersion) feedback("status", error.message, "error");
+  }
+}
+function gameHistory(redo) {
+  if (!game || game.done || game.preview || !restoreHistory(game, redo)) return;
+  if (!redo) game.undos++;
+  game.flag = game.hinted = -1;
+  renderGame();
+  feedback("status", redo ? "Move redone." : "Move undone.");
+  if (!completeGame()) saveProgress();
+}
+$("undo").onclick = () => gameHistory(false);
+$("redo").onclick = () => gameHistory(true);
+$("hint").onclick = () => {
+  if (!game) return;
+  const index = game.marks.findIndex((value, i) => value !== game.solution[i]);
+  if (index >= 0) {
+    makeMove(index, game.solution[index], true);
+    gameGrid.focus(index);
+  }
+};
+$("check").onclick = () => {
+  if (!game) return;
+  game.reveal = true;
+  renderGame();
+  const count = game.marks.filter((value, i) => value !== -1 && value !== game.solution[i]).length;
+  feedback("status", count ? `${count} conflicting marks.` : "All current marks agree with the solution.");
+};
+$("reset").onclick = () => {
+  if (!game || !confirm("Restart this game and clear its current progress?")) return;
+  pause();
+  resetGame(game.entry, game.solution);
+  feedback("status", "Game restarted.");
+  saveProgress();
+};
+$("fill-mode").onclick = () => { tool = 1; if (game) renderGame(); };
+$("cross-mode").onclick = () => { tool = 0; if (game) renderGame(); };
+$("save").onclick = () => { if (game) exportPuzzle(game.entry); };
+$("solve").onclick = async () => {
+  if (!game) return;
+  if (game.preview) {
+    game.preview = null;
+    feedback("status", game.done ? "Puzzle completed." : "Back to your board.");
+    resume();
+    renderGame();
+    return;
+  }
+  const current = game;
+  $("solve").disabled = true;
+  feedback("status", "Building a solver trace…");
+  try {
+    const report = await analyze(current.entry.puzzle, true);
+    if (game !== current) return;
+    pause();
+    game.preview = report.first;
+    renderGame();
+    $("metrics").textContent = stats(game.entry.puzzle, report);
+    $("steps").replaceChildren(...report.steps.map(step =>
+      element("li", `Depth ${step.depth} · ${step.kind} · ${step.candidates} candidates · ${step.indices.length} affected cells`)));
+    if (report.trace_truncated) $("steps").append(element("li", "Trace reached its display limit."));
+    feedback("status", "Solution preview. Your marks and result are unchanged.");
+  } catch (error) {
+    if (game === current) {
+      feedback("status", error.message, "error");
+      $("solve").disabled = false;
+    }
+  }
+};
+
+function setDrawing(width, height, entry, solution) {
+  drawing = {width,height,id:entry?.id,marks:solution ?? blankMarks(width,height),undo:[],redo:[],
+    report:null,puzzle:null,revision:0,busy:false};
+  $("width").value = width;
+  $("height").value = height;
+  $("puzzle-name").value = entry?.name ?? "";
+  $("description").value = entry?.description ?? "";
+  drawGrid = grid($("drawing"), width, height, null, (index, mark) => {
+    remember(drawing.undo, drawing.marks);
+    drawing.redo = [];
+    drawing.marks = drawing.marks.slice();
+    drawing.marks[index] = mark === 0 || drawing.marks[index] === 1 ? -1 : 1;
+    invalidateDrawing();
+  });
+  invalidateDrawing();
+  feedback("create-status", "Fill the canvas, then preview the clues.");
+}
+function drawControls() {
+  $("draw-undo").disabled = !drawing.undo.length;
+  $("draw-redo").disabled = !drawing.redo.length;
+  $("save-custom").disabled = drawing.busy || drawing.report?.status !== "Unique";
+  $("export-custom").disabled = drawing.busy || !drawing.puzzle;
+  $("verify").disabled = drawing.busy;
+  $("generate").disabled = drawing.busy;
+}
+function invalidateDrawing() {
+  drawing.revision++;
+  drawing.report = drawing.puzzle = null;
+  drawing.busy = false;
+  $("preview-section").hidden = true;
+  $("create-metrics").textContent = "";
+  feedback("create-status", "");
+  paintGrid(drawGrid, drawing.marks);
+  drawControls();
+}
+function previewDrawing() {
+  const {width,height,marks} = drawing;
+  const result = engine("derive_grid", width, height, marks.map(v => v === 1 ? "1" : "0").join(""));
+  if (result.error) throw Error(result.error);
+  drawing.puzzle = result;
+  grid($("preview"), width, height, result, null);
+  $("preview-section").hidden = false;
+  $("create-metrics").textContent = stats(result);
+  drawControls();
+  return result;
+}
+function showDrawingReport(report) {
+  drawing.report = report;
+  drawControls();
+  $("create-metrics").textContent = stats(drawing.puzzle, report);
+  feedback("create-status", statusText[report.status] ?? report.status,
+    report.status === "Unique" ? "success" : "error");
+}
+$("edit").onclick = () => {
+  const width = Number($("width").value), height = Number($("height").value);
+  if (![width,height].every(value => Number.isInteger(value) && value >= 1 && value <= 30)) {
+    feedback("create-status", "Choose whole dimensions between 1 and 30.", "error");
+    return;
+  }
+  setDrawing(width, height);
+};
+for (const [id, redo] of [["draw-undo",false],["draw-redo",true]]) {
+  $(id).onclick = () => { if (restoreHistory(drawing, redo)) invalidateDrawing(); };
+}
+$("derive").onclick = () => {
+  try {
+    previewDrawing();
+    feedback("create-status", "Clues are ready. Check uniqueness before saving.");
+  } catch (error) { feedback("create-status", error.message, "error"); }
+};
+$("verify").onclick = async () => {
+  const current = drawing, revision = drawing.revision;
+  const valid = () => drawing === current && current.revision === revision;
+  try {
+    const puzzle = previewDrawing();
+    current.busy = true;
+    drawControls();
+    feedback("create-status", "Checking uniqueness…");
+    const result = await analyze(puzzle);
+    if (valid()) showDrawingReport(result);
+  } catch (error) {
+    if (valid()) feedback("create-status", error.message, "error");
+  } finally {
+    if (valid()) { current.busy = false; drawControls(); }
+  }
+};
+function draftEntry() {
+  return {id:drawing.id, name:$("puzzle-name").value.trim() || "Untitled puzzle",
+    description:$("description").value.trim(), puzzle:drawing.puzzle};
+}
+$("export-custom").onclick = () => exportPuzzle(draftEntry());
+$("save-custom").onclick = () => {
+  if (drawing.report?.status !== "Unique") return;
+  const entry = draftEntry();
+  const old = state.custom.find(item => item.id === entry.id);
+  if (!old && state.custom.length >= puzzleLimit) {
+    feedback("create-status", "The custom library is full. Export and remove a puzzle first.", "error");
+    return;
+  }
+  entry.id ??= "custom-" + crypto.randomUUID();
+  if (old && JSON.stringify(old.puzzle) !== JSON.stringify(entry.puzzle)) {
+    if (state.progress[entry.id] && !confirm("Changing the clues clears saved progress for this puzzle. Continue?")) return;
+    delete state.progress[entry.id];
+  }
+  state.custom = [...state.custom.filter(item => item.id !== entry.id), entry];
+  drawing.id = entry.id;
+  if (store()) feedback("create-status", `Saved “${entry.name}” in My puzzles.`, "success");
+};
+
+function metadata(source) {
+  const input = JSON.parse(source);
+  const name = input.name ?? "Imported puzzle", description = input.description ?? "";
+  if (typeof name !== "string" || name.length > 80 || typeof description !== "string" || description.length > 500) {
+    throw Error("Invalid puzzle name or description.");
+  }
+  return {name:name.trim() || "Imported puzzle", description};
+}
+async function populateEditor(entry, isCurrent) {
+  const report = await analyze(entry.puzzle);
+  if (!isCurrent()) return;
+  if (!report.first.length) throw Error(statusText[report.status] ?? report.status);
+  setDrawing(entry.puzzle.cols.length, entry.puzzle.rows.length, entry, report.first);
+  const derived = previewDrawing();
+  if (JSON.stringify(derived) !== JSON.stringify(entry.puzzle)) throw Error("The drawing does not reproduce the imported clues.");
+  showDrawingReport(report);
+}
+$("load").onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  const current = drawing, revision = current.revision, epoch = routeVersion;
+  const valid = () => current === drawing && revision === drawing.revision && epoch === routeVersion;
+  feedback("create-status", "Validating puzzle file…");
+  try {
+    const raw = await readFile(file, 32768);
+    const puzzle = validate(raw);
+    await populateEditor({...metadata(raw), puzzle}, valid);
+  } catch (error) {
+    if (valid()) feedback("create-status", error.message, "error");
+  }
+};
+$("generate").onclick = async () => {
+  const size = Number($("size").value), seed = Number($("seed").value);
+  if (!Number.isInteger(size) || size < 5 || size > 15 || !Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
+    feedback("create-status", "Use a size from 5 to 15 and a whole seed from 0 to 4,294,967,295.", "error");
+    return;
+  }
+  const current = drawing, revision = current.revision, epoch = routeVersion;
+  const valid = () => current === drawing && revision === drawing.revision && epoch === routeVersion;
+  current.busy = true;
+  drawControls();
+  feedback("create-status", "Generating a unique puzzle…");
+  try {
+    const result = await compute("generate_puzzle", size, seed, $("level").value);
+    if (!valid()) return;
+    if (result.error) throw Error("Generation ended: " + result.error);
+    await populateEditor({name:`Seed ${seed}`, description:"", puzzle:result.puzzle}, valid);
+    if (drawing !== current && epoch === routeVersion) feedback("create-status",
+      `Unique puzzle generated in ${result.attempts} attempts.`, "success");
+  } catch (error) {
+    if (valid()) feedback("create-status", error.message, "error");
+  } finally {
+    if (valid()) { current.busy = false; drawControls(); }
+  }
+};
+
+function renderRecords() {
+  const records = state.records.slice().reverse().map(record => {
+    const result = element("article", "", "result");
+    const date = new Date(record.completedAt);
+    result.append(element("h2", record.name),
+      element("p", `${record.width} × ${record.height} · ${date.toLocaleDateString()} · ${record.first ? "First completion" : "Replay"}`),
+      element("p", `${formatTime(record.elapsed)} · ${record.errors} errors · ${record.hints} hints · ${record.undos} undos`));
+    return result;
+  });
+  $("results").replaceChildren(...(records.length ? records : [element("p", "No completions yet.")]));
+}
+function applyTheme() {
+  document.documentElement.dataset.theme = state.settings.theme;
+  $("theme").value = state.settings.theme;
+}
+$("theme").onchange = () => { state.settings.theme = $("theme").value; store(); applyTheme(); };
+$("backup").onclick = () => download("moonpicross-backup.json", state);
+$("restore").onchange = async event => {
+  const request = ++backupRequest;
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  pendingBackup = undefined;
+  $("apply-backup").hidden = true;
+  try {
+    const raw = await readFile(file, backupLimit);
+    if (request !== backupRequest) return;
+    pendingBackup = verifyState(JSON.parse(raw), builtins, validate);
+    feedback("notice", "Backup is valid. Confirm replacement to apply it.");
+    $("apply-backup").hidden = false;
+  } catch (error) {
+    if (request === backupRequest) feedback("notice", "Backup rejected. " + error.message, "error");
+  }
+};
+$("apply-backup").onclick = () => {
+  if (!pendingBackup || !store(pendingBackup)) return;
+  state = pendingBackup;
+  pendingBackup = undefined;
+  $("apply-backup").hidden = true;
+  applyTheme();
+  feedback("notice", "Backup restored.", "success");
+};
+
+function routePage() {
+  const [page, id] = location.hash.slice(1).split("/");
+  const next = ["library","play","create","records","settings"].includes(page) ? page : "library";
+  if (route === "play") { pause(); saveProgress(); game = null; }
+  route = next;
+  const epoch = ++routeVersion;
+  document.querySelectorAll("[data-page]").forEach(section => { section.hidden = section.id !== next + "-page"; });
+  for (const link of document.querySelectorAll("[data-route]")) {
+    if (link.dataset.route === (next === "play" ? "library" : next)) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const entry = allPuzzles().find(item => item.id === id);
+  if (next === "play") {
+    if (entry) startGame(entry, epoch);
+    else go("library");
+  } else if (next === "create") {
+    setDrawing(5, 5);
+    if (entry?.category === "Custom") {
+      const current = drawing, revision = current.revision;
+      const valid = () => epoch === routeVersion && current === drawing && revision === drawing.revision;
+      feedback("create-status", "Loading the saved puzzle…");
+      populateEditor(entry, valid).catch(error => {
+        if (valid()) feedback("create-status", error.message, "error");
+      });
+    }
+  } else if (next === "records") renderRecords();
+  else if (next === "library") paintLibrary();
+}
+for (const id of ["search","dimension","category","favorites-only"]) $(id).oninput = paintLibrary;
+$("sample").onclick = () => go("play", "diamond");
+window.addEventListener("hashchange", routePage);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { pause(); saveProgress(); }
+  else resume();
+});
+window.addEventListener("pagehide", () => { pause(); saveProgress(); });
+window.addEventListener("pageshow", resume);
+window.addEventListener("keydown", event => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z" ||
+     event.target.closest("input,textarea,[contenteditable]")) return;
+  if (route !== "play" && route !== "create") return;
+  event.preventDefault();
+  $(route === "play" ? (event.shiftKey ? "redo" : "undo") : (event.shiftKey ? "draw-redo" : "draw-undo")).click();
+});
+setInterval(syncClock, 250);
+setInterval(() => { if (activeSince !== null) saveProgress(); }, 5000);
+for (const bit of "0001100000011000001111001111111100111100000110000011110000000000") {
+  $("hero-art").append(element("span", "", bit === "1" ? "on" : ""));
+}
+applyTheme();
+routePage();
