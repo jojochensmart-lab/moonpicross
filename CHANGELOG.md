@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0 — Release candidate
+
+- Freeze the offline Studio with 40 built-in puzzles, 36 chapter levels, 12 achievements, the image workbench and a separate UTC daily challenge.
+- Ship the core and Studio as separate v1.0.0 candidate ZIPs. The core package exposes the existing solver and puzzle JSON v1.
+- Preserve Studio save and backup compatibility across data versions 1–4 and share compatibility across MP1 and MP2. Require a reload before a backup can replace data changed by another tab.
+- Add offline installation and backup instructions.
+
 ## 0.2.0 — Release candidate
 
 - **Solver.** Cache line analysis by the full black and white masks. Branch on cells incident to smaller surviving line domains. With the cache held constant, mean search nodes on 60 fixed 15×15 cases fell from 113.30 to 49.17 compared with first-unknown branching. The isolated 20×20 timing was roughly flat.

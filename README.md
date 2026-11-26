@@ -2,19 +2,31 @@
 
 MoonPicross is a MoonBit library for solving, generating and verifying black-and-white Nonograms. It accepts arbitrary valid row and column clues and reports whether a puzzle has zero, one, or multiple solutions, or whether the search reached its budget. Studio uses the same solver in the browser for play, editing, trace inspection and JSON exchange.
 
-[Online Studio](https://jojochensmart-lab.github.io/moonpicross/) · [Offline download](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v0.1.0) · [GitHub](https://github.com/jojochensmart-lab/moonpicross) · [Mooncakes](https://mooncakes.io/docs/jojochensmart-lab/moonpicross)
+[Published online demo](https://jojochensmart-lab.github.io/moonpicross/) · [Historical offline release](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v0.1.0) · [GitHub](https://github.com/jojochensmart-lab/moonpicross) · [Mooncakes](https://mooncakes.io/docs/jojochensmart-lab/moonpicross)
 
-This development branch contains Studio v0.5.0. The core package version and published links continue to follow the separate library release. Mooncakes, the public demo and the offline release currently provide v0.1.0. The v0.2.0 candidate has passed [Windows and Linux CI](https://github.com/jojochensmart-lab/moonpicross/actions/runs/45604621651).
+This branch contains the **v1.0.0 candidate** for both Studio and the MoonBit core. Use the two local candidate ZIPs to try it. The links above refer to existing published resources.
 
 ## Install the core
 
-In an existing MoonBit module, add the versioned dependency:
+For the published v0.1.0 library, add the versioned dependency:
 
 ~~~sh
 moon add jojochensmart-lab/moonpicross@0.1.0
 ~~~
 
-For v0.2.0 before registry publication, extract the candidate ZIP next to your consumer module. Create a moon.work file in their shared parent with members = ["./library", "./consumer"], adjusting the directory names to match. In consumer/moon.mod, declare import { "jojochensmart-lab/moonpicross@0.2.0" }. This resolves to the extracted library through the workspace. After 0.2.0 appears on Mooncakes, a consumer outside that workspace can install it with moon add jojochensmart-lab/moonpicross@0.2.0.
+For the v1.0.0 candidate, extract the core ZIP into a directory called `library` next to your existing `consumer` MoonBit module. Create the following files in the shared parent and the consumer. Adjust the member paths if your folders have different names.
+
+`moon.work` in the shared parent
+
+~~~moonbit
+members = ["./library", "./consumer"]
+~~~
+
+Add this to `consumer/moon.mod`
+
+~~~moonbit
+import { "jojochensmart-lab/moonpicross@1.0.0" }
+~~~
 
 Add the package to the caller's moon.pkg:
 
@@ -40,13 +52,17 @@ fn main {
 
 Put the example in an executable package. The [solve example](examples/solve/main.mbt) renders the first solution. The [uniqueness example](examples/unique/main.mbt) distinguishes one solution, no solution and multiple solutions. The [generation example](examples/generate/main.mbt) sets a seed and checks the returned clues again before printing the versioned puzzle. Difficulty reports solver effort and has no human-player calibration.
 
-## Use Studio
+## Install and use Studio offline
 
-To try the current development Studio, run `node scripts/build-studio.mjs` and open `studio/index.html`. For the standalone v0.5.0 ZIP, extract it and open the included `studio/index.html`. The published demo and release links above refer to v0.1.0.
+1. Extract `MoonPicross-Studio-v1.0.0.zip` to a permanent folder.
+2. Open the extracted `studio/index.html` in Edge or Chrome. The page and all its assets are in the ZIP.
+3. Keep using the same browser profile and folder. Before moving the folder or switching browsers, use **Settings → Download backup**, then **Restore backup** in the new location.
+
+To build from source, run `node scripts/build-studio.mjs`. Open `studio/index.html` once the build finishes.
 
 Choose a puzzle from the library. Mark every black and empty square to finish. Use the Fill and Mark empty tools on touch screens, or arrows, Space and X from the keyboard. The timer pauses while the board is hidden or you are viewing a solution preview. Progress, records, favorites and settings are kept in this browser. Export a backup from Settings before switching browsers or clearing site data.
 
-In Create, draw a picture on a rectangular canvas, preview the clues and check uniqueness before saving it to My puzzles. The workbench can also load version 1 puzzle JSON or generate a puzzle from a seed. Solver statistics describe algorithm complexity. Personal performance is available in Records.
+In Create, draw a picture on a rectangular canvas, preview the clues and check uniqueness before saving it to My puzzles. The workbench can also load version 1 puzzle JSON or generate a puzzle from a seed. Solver statistics describe algorithm complexity. Personal performance is available in Profile.
 
 ~~~json
 {"version":1,"rows":[[1],[3],[5],[3],[1]],"cols":[[1],[3],[5],[3],[1]]}
@@ -81,6 +97,6 @@ node scripts/test-studio.mjs
 
 For an offline source build, open studio/index.html after building. The core is in core/, the JavaScript boundary is in webapi/, and the static site is in studio/. [GitHub CI](https://github.com/jojochensmart-lab/moonpicross/actions/workflows/ci.yml) includes Windows Native as well as JS and Wasm GC.
 
-The first release targets 5×5 through 15×15. Larger boards are exploratory. A Budget result leaves the solution count unresolved. Generation can exhaust its attempt limit, including for 15×15.
+Studio creates and imports boards up to 30×30, and the seeded generator accepts 5–20 rows and columns. A Budget result leaves the solution count unresolved. Generation can exhaust its attempt limit. Browser storage belongs to the current profile and page location.
 
 [API](docs/API.md) · [Architecture](docs/ARCHITECTURE.md) · [Tests](docs/TESTING.md) · [Resource limits](docs/RESOURCE_LIMITS.md) · [Apache-2.0](LICENSE) · [Compliance](docs/OPEN_SOURCE_COMPLIANCE.md)

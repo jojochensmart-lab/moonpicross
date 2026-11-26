@@ -47,7 +47,7 @@ function renderDaily(date) {
     go("daily",picker.value);
   };
   $("daily-name").textContent=entry?.name ?? "Daily challenges start on "+dailyEpoch+".";
-  $("daily-size").textContent=entry ? dimensions(entry.puzzle)+" · Schedule v1 · Seed "+entry.seed : "";
+  $("daily-size").textContent=entry ? dimensions(entry.puzzle)+" · UTC schedule" : "";
   const record=state.daily.records[date];
   $("daily-score").textContent=record ? "Best: "+scoreSummary(record.best) : "No completed attempt.";
   $("daily-start").disabled=!entry;

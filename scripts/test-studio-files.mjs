@@ -97,6 +97,8 @@ try {
     return answer.result.value;
   }
   await send("Page.enable");
+  await send("Network.enable");
+  await send("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
   await send("Page.setInterceptFileChooserDialog", { enabled: true });
   await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
   async function click(selector) {
@@ -696,6 +698,51 @@ try {
   await click('[data-id="diamond"] .card-head button');
   await has("#notice", "Autosave failed");
   assert.equal(await evaluate('localStorage.getItem("moonpicross-studio-v1")'), "{broken");
+  const v2 = {...legacy,version:2,drafts:{},progress:{
+    diamond:{marks:[1,...Array(24).fill(-1)],elapsed:3000,errors:1,hints:0,undos:1,
+      undo:["0".repeat(25)],redo:[]}
+  }};
+  const v2Raw=JSON.stringify(v2);
+  await evaluate("localStorage.setItem("+JSON.stringify(key)+","+JSON.stringify(v2Raw)+")");
+  await send("Page.reload");
+  await waitFor(()=>evaluate('JSON.parse(localStorage.getItem("moonpicross-studio-v1")).version===4'),"v2 migration persisted");
+  assert.equal(await evaluate('state.progress.diamond.marks[0]'),1);
+  assert.equal(await evaluate('state.progress.diamond.undo.length'),1);
+  assert.equal(await evaluate('localStorage.getItem("moonpicross-studio-v1-recovery")'),v2Raw);
+  const v3Path=join(folder,"legacy-v3-backup.json");
+  const {daily:ignoredDaily,...v3}=sharedBackup;
+  await writeFile(v3Path,JSON.stringify({...v3,version:3}));
+  await go("settings");
+  await waitFor(()=>evaluate('!document.getElementById("settings-page").hidden'));
+  await chooseFile(v3Path,"#restore");
+  await has("#notice","Backup is valid");
+  await click("#apply-backup");
+  await has("#notice","Backup restored");
+  assert.equal(await evaluate("state.version"),4);
+  assert.ok(await evaluate('state.journey.images.length>0 && state.journey.badges.includes("chapter")'));
+  assert.equal(await evaluate("Object.keys(state.daily.records).length"),0);
+  const validOther=await evaluate('JSON.stringify({...state,settings:{...state.settings,theme:"light"}})');
+  await chooseFile(modernBackup,"#restore");
+  await has("#notice","Backup is valid");
+  await evaluate("localStorage.setItem("+JSON.stringify(key)+","+JSON.stringify(validOther)+")");
+  await click("#apply-backup");
+  await has("#notice","Another tab changed");
+  assert.equal(await evaluate('localStorage.getItem("moonpicross-studio-v1")'),validOther);
+  await send("Page.reload");
+  await waitFor(()=>evaluate('!document.getElementById("settings-page").hidden'));
+  await chooseFile(modernBackup,"#restore");
+  await has("#notice","Backup is valid");
+  await click("#apply-backup");
+  await has("#notice","Backup restored");
+  await waitFor(()=>evaluate('Object.keys(state.daily.records).length===2'));
+  const routes=await evaluate('Array.from(document.querySelectorAll("nav [data-route]"), link=>link.dataset.route)');
+  assert.equal(new Set(routes).size,routes.length);
+  for (const name of routes) {
+    await go(name);
+    await waitFor(()=>evaluate(`!document.getElementById(${JSON.stringify(name+"-page")}).hidden && document.title.endsWith("MoonPicross Studio")`),name+" route");
+  }
+  assert.equal(await evaluate('performance.getEntriesByType("resource").some(({name})=>/^https?:/.test(name))'),false);
+
   passed = true;
   console.log("Studio product and disk round trip passed: " + folder);
 } finally {
@@ -710,6 +757,17 @@ try {
   if (browser.exitCode === null && browser.signalCode === null) browser.kill();
   socket?.close();
   if (passed && (browser.exitCode !== null || browser.signalCode !== null)) {
+    let dom="";
+    const check=spawn(edge,[...runnerFlags,"--headless=new","--no-first-run","--disable-background-networking",
+      "--dump-dom","--user-data-dir="+profile,pathToFileURL(resolve("studio/index.html")).href+"#daily-records"],
+      {windowsHide:true,signal:AbortSignal.timeout(20000),stdio:["ignore","pipe","ignore"]});
+    check.stdout.setEncoding("utf8");
+    check.stdout.on("data", chunk=>{dom+=chunk;});
+    const [status]=await once(check,"close");
+    assert.equal(status,0,"saved profile reopens successfully");
+    const history=dom.match(/<div id="daily-history"[\s\S]*?<\/div>/)?.[0] ?? "";
+    assert.match(history,/2026-02-02 UTC/,"daily record survives browser restart");
+    console.log("Offline candidate and persisted browser profile passed");
     const anchor = await realpath(folder);
     const target = await realpath(profile);
     if (relative(anchor, target) !== "profile") throw new Error("Unexpected browser profile path");

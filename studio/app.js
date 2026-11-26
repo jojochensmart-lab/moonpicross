@@ -34,9 +34,10 @@ function store(next = state, replace = false) {
   clearTimeout(saveTimer);
   saveTimer = undefined;
   try {
-    if (!replace && (storageLocked || localStorage.getItem(storageKey) !== currentRaw)) {
-      throw Error("Saved data changed or is damaged. Download a backup before replacing it.");
+    if (localStorage.getItem(storageKey) !== currentRaw) {
+      throw Error("Another tab changed the saved data. Download any unsaved work, reload, then try again.");
     }
+    if (storageLocked && !replace) throw Error("Saved data is damaged. Restore a valid backup to replace it.");
     const raw = JSON.stringify(next);
     if (new TextEncoder().encode(raw).length > backupLimit) throw Error("The local data limit was reached.");
     if (raw !== currentRaw) {
@@ -61,8 +62,10 @@ function flushSave() {
 try {
   currentRaw = localStorage.getItem(storageKey);
   if (currentRaw) {
-    state = verifyState(JSON.parse(currentRaw), builtins, validate);
+    const saved = JSON.parse(currentRaw);
+    state = verifyState(saved, builtins, validate);
     goodRaw = currentRaw;
+    if (saved.version !== state.version) queueSave();
   }
 } catch {
   storageLocked = true;
@@ -896,6 +899,10 @@ function routePage() {
   }
   route = next;
   const epoch = ++routeVersion;
+  const titles = {library:"Library",play:"Play",create:"Create",records:"Profile",settings:"Settings",
+    result:"Result",image:"Image to Picross",campaign:"Chapters",share:"Share",daily:"Daily challenge",
+    "daily-records":"Challenge records"};
+  document.title = titles[next] + " · MoonPicross Studio";
   document.querySelectorAll("[data-page]").forEach(section => { section.hidden = section.id !== next + "-page"; });
   for (const link of document.querySelectorAll("[data-route]")) {
     if (link.dataset.route === (next === "play" ? "library" : next)) link.setAttribute("aria-current", "page");

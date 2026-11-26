@@ -43,15 +43,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 tests/package_smoke.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 scripts/release-evidence.py prepare --label windows --raw _build/publish/jojochensmart-lab-moonpicross-0.2.0.zip --out _build/core
+          python -X utf8 scripts/release-evidence.py prepare --label windows --raw _build/publish/jojochensmart-lab-moonpicross-1.0.0.zip --out _build/core
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 tests/package_smoke.py --canonical _build/core/windows-v020-source.zip
+          python -X utf8 tests/package_smoke.py --canonical _build/core/windows-v100-source.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 scripts/reconcile-release.py seal _build/core --label windows
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-v020-core
+          name: windows-v100-core
           path: _build/core/*
           if-no-files-found: error
           retention-days: 14
@@ -84,15 +84,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 tests/package_smoke.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 scripts/release-evidence.py prepare --label linux --raw _build/publish/jojochensmart-lab-moonpicross-0.2.0.zip --out _build/core
+          python -X utf8 scripts/release-evidence.py prepare --label linux --raw _build/publish/jojochensmart-lab-moonpicross-1.0.0.zip --out _build/core
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 tests/package_smoke.py --canonical _build/core/linux-v020-source.zip
+          python -X utf8 tests/package_smoke.py --canonical _build/core/linux-v100-source.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 scripts/reconcile-release.py seal _build/core --label linux
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-v020-core
+          name: linux-v100-core
           path: _build/core/*
           if-no-files-found: error
           retention-days: 14
@@ -103,9 +103,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: v020-studio
+            artifact: v100-studio
           - os: windows-latest
-            artifact: v020-studio-windows
+            artifact: v100-studio-windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -143,11 +143,11 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: windows-v020-core
+          name: windows-v100-core
           path: _build/download/windows
       - uses: actions/download-artifact@v4
         with:
-          name: linux-v020-core
+          name: linux-v100-core
           path: _build/download/linux
       - name: Verify real downloads and the local frozen ZIP
         shell: bash
@@ -159,7 +159,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('_build/reconciliation/audit.json') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: v020-manifests
+          name: v100-manifests
           path: _build/reconciliation/*
           if-no-files-found: error
           retention-days: 14

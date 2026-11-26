@@ -64,7 +64,7 @@ def validate_core(path):
             if re.search(r"(?i)(?<![\w/])[A-Z]:[/\\]|/(?:Users|home|tmp)/[\w.-]+/|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----", text) or re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", scrubbed):
                 raise ValueError(f"Sensitive pattern in {name}")
     manifest = members["moon.mod"].decode("utf-8-sig")
-    for key,value in {"name":"jojochensmart-lab/moonpicross", "version":"0.2.0", "license":"Apache-2.0",
+    for key,value in {"name":"jojochensmart-lab/moonpicross", "version":"1.0.0", "license":"Apache-2.0",
                       "repository":"https://github.com/jojochensmart-lab/moonpicross"}.items():
         if not re.search(r'^'+key+r'\s*=\s*"'+re.escape(value)+r'"\s*$',manifest,re.M):
             raise ValueError(f"Unexpected module metadata: {key}")
@@ -74,7 +74,7 @@ def validate_core(path):
 
 
 def seal(folder, label):
-    prefix = f"{label}-v020-"
+    prefix = f"{label}-v100-"
     old = folder/(prefix+"core-manifest.json")
     manifest = json.loads(old.read_text(encoding="utf-8"))
     for kind in ("release","source"):
@@ -95,7 +95,7 @@ def seal(folder, label):
 
 
 def verify(folder, label):
-    prefix = f"{label}-v020-"
+    prefix = f"{label}-v100-"
     names = [f"{prefix}{kind}.zip" for kind in ("release","source")] + ["manifest.json"]
     if {p.name for p in folder.iterdir()} != {*names, "SHA256SUMS"}:
         raise ValueError(f"Missing or unexpected artifact files in {label}")
@@ -193,10 +193,10 @@ def audit(args):
             validated = Path(scratch) / reference.name
             decode_reference(args, validated)
             reference.write_bytes(validated.read_bytes())
-        wr=args.windows/"windows-v020-release.zip"
-        lr=args.linux/"linux-v020-release.zip"
-        ws=args.windows/"windows-v020-source.zip"
-        ls=args.linux/"linux-v020-source.zip"
+        wr=args.windows/"windows-v100-release.zip"
+        lr=args.linux/"linux-v100-release.zip"
+        ws=args.windows/"windows-v100-source.zip"
+        ls=args.linux/"linux-v100-source.zip"
         comparisons={}
         with tempfile.TemporaryDirectory() as scratch:
             for key,left,right in (("runner-original",wr,lr),("runner-canonical",ws,ls),
