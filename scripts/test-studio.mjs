@@ -65,3 +65,24 @@ for (const [width,height] of [[5,7],[10,12],[20,20]]) {
 }
 assert.deepEqual(generate(5,7,7,45,"",true), generate(5,7,7,45,"",true));
 console.log("Studio catalog: 40 distinct unique puzzles. Generation survey:", JSON.stringify(survey));
+
+const frozenPool = await readFile(new URL("../studio/daily-puzzles.js",import.meta.url),"utf8");
+const dailySource = await readFile(new URL("../studio/daily.js",import.meta.url),"utf8");
+const makeDaily = () => runInNewContext(frozenPool+"\n"+dailySource+
+  "\n({dailyEntry,dailyDate,dateFromTime,days:dailyPool.length})");
+const left=makeDaily(), right=makeDaily();
+assert.equal(left.days,40);
+assert.equal(left.dailyEntry("2026-01-01").seed,11);
+assert.equal(left.dailyEntry("2026-01-02").seed,28);
+assert.equal(left.dailyEntry("2026-02-30"),null);
+assert.equal(left.dateFromTime(Date.parse("2026-11-26T00:00:00Z")-1),"2026-11-25");
+const entries=new Set();
+for (let i=0;i<40;i++) {
+  const date=left.dateFromTime(Date.parse("2026-01-01T00:00:00Z")+i*86400000);
+  const challenge=left.dailyEntry(date);
+  assert.equal(JSON.stringify(challenge),JSON.stringify(right.dailyEntry(date)));
+  entries.add(JSON.stringify(challenge.puzzle));
+  assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify(challenge.puzzle),false)).status,"Unique");
+}
+assert.equal(entries.size,40);
+console.log("Daily schedule: 40 frozen unique entries matched in independent VM contexts");

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from release_zip import canonicalize, compare, normalized, read_zip  # noqa: E402
 
-STUDIO = ("studio/index.html", "studio/app.js","studio/catalog.js","studio/storage.js","studio/image.js","studio/journey.js", "studio/styles.css", "studio/engine.js", "LICENSE")
+STUDIO = ("studio/index.html", "studio/app.js","studio/catalog.js","studio/storage.js","studio/image.js","studio/journey.js","studio/share.js","studio/daily.js","studio/daily-puzzles.js","studio/qr-encode.js","studio/qr-decode.js","studio/LICENSE-jsQR.txt","studio/LICENSE-qrcode-generator.txt", "studio/styles.css", "studio/engine.js", "LICENSE")
 KINDS = ("release", "source", "studio")
 SCRIPTS = ("scripts/release-evidence.py", "scripts/build-studio.mjs", "tests/release_zip.py",
            "tests/package_smoke.py", "scripts/test-studio-files.mjs", "scripts/reconcile-release.py", ".moonignore", ".github/workflows/ci.yml",

@@ -234,7 +234,7 @@ function paintLibrary() {
     const actions = element("div", "", "toolbar");
     actions.append(button(state.progress[entry.id] ? "Continue" : "Play", () => go("play", entry.id)));
     if (entry.custom) {
-      actions.append(button("Edit", () => go("create", entry.id)), button("Export", () => exportPuzzle(entry)),
+      actions.append(button("Share", () => go("share", entry.id)), button("Edit", () => go("create", entry.id)), button("Export", () => exportPuzzle(entry)),
         button("Delete", () => {
           if (!confirm(`Delete “${entry.name}” and its saved progress? Play records will remain.`) || !confirm("Confirm permanent deletion of this custom puzzle.")) return;
           state.custom = state.custom.filter(puzzle => puzzle.id !== entry.id);
@@ -391,7 +391,8 @@ function resume() {
 function saveProgress() {
   if (!game || game.done) return;
   const {entry, marks, errors, hints, undos} = game;
-  state.progress[entry.id] = {marks, errors, hints, undos, elapsed:Math.round(elapsed()), paused:game.paused, ...packHistory(game)};
+  const progress = entry.daily ? state.daily.progress : state.progress;
+  progress[entry.id] = {marks, errors, hints, undos, elapsed:Math.round(elapsed()), paused:game.paused, ...packHistory(game)};
   queueSave();
 }
 function newProgress(length) {
@@ -412,8 +413,8 @@ function scoreSummary(score) {
 }
 function renderGame() {
   $("finish-summary").hidden = !game.done;
-  $("best-score").textContent = state.best[game.entry.id] ?
-    "Best time: " + scoreSummary(state.best[game.entry.id]) : "No personal best yet.";
+  const best = game.entry.daily ? state.daily.records[game.entry.id]?.best : state.best[game.entry.id];
+  $("best-score").textContent = best ? "Best time: " + scoreSummary(best) : "No personal best yet.";
   $("open-result").hidden = !game.done;
   const {entry,marks,solution,flag,hinted,reveal,preview,done,undo,redo,errors,hints,undos} = game;
   const paused = game.paused;
@@ -428,7 +429,7 @@ function renderGame() {
   $("redo").disabled = done || paused || Boolean(preview) || !redo.length;
   $("hint").disabled = $("check").disabled = done || paused || Boolean(preview);
   $("reset").disabled = $("solve").disabled = $("save").disabled = false;
-  $("solve").disabled = paused;
+  $("solve").disabled = paused || Boolean(game.entry.daily);
   $("solve").textContent = preview ? "Return to game" : "Analyze and preview solution";
   $("game-tallies").replaceChildren(...Object.entries({Errors:state.settings.errors || done ? errors : "Hidden",Hints:hints,Undos:undos}).flatMap(
     ([name, count]) => [element("dt", name), element("dd", String(count))]));
@@ -440,6 +441,10 @@ function completeGame() {
   pause();
   game.done = true;
   const {entry, elapsed, errors, hints, undos} = game;
+  if (entry.daily) {
+    recordDaily({elapsed,errors,hints,undos},entry.id);
+    return true;
+  }
   delete state.progress[entry.id];
   const first = !state.completed.includes(entry.id);
   if (first) state.completed.push(entry.id);
@@ -483,6 +488,9 @@ async function startGame(entry, epoch) {
   for (const id of ["pause-game","finish-summary","paused-cover","open-result"]) $(id).hidden = true;
   $("board-shell").hidden = false;
   $("game-title").textContent = entry.name;
+  const back=document.querySelector("#play-page .back");
+  back.href=entry.daily ? "#daily/"+entry.id : "#library";
+  back.textContent=entry.daily ? "← Daily challenge" : "← Library";
   $("game-info").textContent = stats(entry.puzzle);
   $("game-tallies").replaceChildren();
   $("clock").textContent = "0:00";
@@ -495,9 +503,9 @@ async function startGame(entry, epoch) {
     if (epoch !== routeVersion) return;
     if (report.status !== "Unique") throw Error(statusText[report.status] ?? report.status);
     feedback("status", "");
-    state.recent = [entry.id, ...state.recent.filter(id => id !== entry.id)];
+    if (!entry.daily) state.recent = [entry.id, ...state.recent.filter(id => id !== entry.id)];
     $("pause-game").hidden = false;
-    resetGame(entry, report.first, state.progress[entry.id]);
+    resetGame(entry, report.first, (entry.daily ? state.daily.progress : state.progress)[entry.id]);
     $("metrics").textContent = stats(entry.puzzle, report);
     saveProgress();
   } catch (error) {
@@ -874,11 +882,11 @@ $("error-feedback").onchange = () => {
 };
 function routePage() {
   const [page, id, mode] = location.hash.slice(1).split("/");
-  const next = ["library","play","create","records","settings","result","image","campaign"].includes(page) ? page : "library";
+  const next = ["library","play","create","records","settings","result","image","campaign","share","daily","daily-records"].includes(page) ? page : "library";
   if (route === "play") {
     if (game && !game.done && game.marks.some(mark => mark !== -1) &&
         !confirm("Leave this game? Your progress will stay saved.")) {
-      history.replaceState(null, "", "#play/" + game.entry.id + (campaignRun ? "/chapter" : ""));
+      history.replaceState(null, "", "#play/" + game.entry.id + (game.entry.daily ? "/daily" : campaignRun ? "/chapter" : ""));
       return;
     }
     pause();
@@ -895,6 +903,13 @@ function routePage() {
   }
   const entry = allPuzzles().find(item => item.id === id);
   if (next === "play") {
+    if (mode === "daily") {
+      campaignRun = false;
+      const challenge = dailyDate(id) !== null && id <= dailyToday() ? dailyEntry(id) : null;
+      if (challenge) startGame(challenge,epoch);
+      else go("daily");
+      return;
+    }
     campaignRun = mode === "chapter";
     if (campaignRun && !campaignOpen(id)) { go("campaign"); return; }
     if (entry) startGame(entry, epoch);
@@ -932,7 +947,10 @@ function routePage() {
       Completed:new Date(record.completedAt).toLocaleString(),
       Attempt:record.first ? "First completion" : "Replay"
     }).flatMap(([name,value]) => [element("dt",name), element("dd",String(value))]));
-  } else if (next === "campaign") renderCampaign();
+  } else if (next === "share") renderShare(id);
+  else if (next === "daily") renderDaily(id);
+  else if (next === "daily-records") renderDailyRecords(id);
+  else if (next === "campaign") renderCampaign();
   else if (next === "records") { renderProfile(); renderRecords(); }
   else if (next === "library") paintLibrary();
 }
@@ -965,4 +983,7 @@ for (const [id,board] of zoomControls) {
   };
 }
 applyTheme();
-routePage();
+document.addEventListener("DOMContentLoaded",routePage,{once:true});
+setInterval(()=>{
+  if (route==="daily" && location.hash==="#daily" && $("daily-date").max!==dailyToday()) renderDaily();
+},15000);

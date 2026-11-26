@@ -237,7 +237,7 @@ def studio(folder):
     with tempfile.TemporaryDirectory() as scratch:
         archive=Path(scratch)/"input.zip"
         with ZipFile(archive,"x") as output:
-            for name in ("studio/index.html","studio/app.js","studio/catalog.js","studio/storage.js","studio/image.js","studio/journey.js","studio/styles.css","studio/engine.js","LICENSE"):
+            for name in ("studio/index.html","studio/app.js","studio/catalog.js","studio/storage.js","studio/image.js","studio/journey.js","studio/share.js","studio/daily.js","studio/daily-puzzles.js","studio/qr-encode.js","studio/qr-decode.js","studio/LICENSE-jsQR.txt","studio/LICENSE-qrcode-generator.txt","studio/styles.css","studio/engine.js","LICENSE"):
                 output.write(ROOT/name,name)
         canonicalize(archive,folder/"studio.zip")
     data={"commit":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),

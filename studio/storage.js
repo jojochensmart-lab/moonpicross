@@ -9,7 +9,7 @@ const unpackMarks = packed => Array.from(packed, digit => Number(digit) - 1);
 const packHistory = model => ({undo:model.undo.map(packMarks), redo:model.redo.map(packMarks)});
 const unpackHistory = model => ({undo:model.undo.map(unpackMarks), redo:model.redo.map(unpackMarks)});
 const maxTime = 365 * 24 * 60 * 60 * 1000;
-const freshState = () => ({version: 3, drafts: {}, journey:freshJourney(), settings: {theme:"light", errors:true}, best:{}, custom: [], progress: {},
+const freshState = () => ({version: 4, daily:freshDaily(), drafts: {}, journey:freshJourney(), settings: {theme:"light", errors:true}, best:{}, custom: [], progress: {},
   favorites: [], recent: [], records: [], completed: []});
 
 function isBetterScore(candidate, best) {
@@ -26,6 +26,15 @@ function puzzleExtras(entry, retainSource = true) {
   if (entry?.difficulty !== undefined && entry.difficulty !== "") {
     if (!["Starter","Standard","Advanced","Challenge"].includes(entry.difficulty)) throw Error("Invalid puzzle difficulty.");
     extras.difficulty = entry.difficulty;
+  }
+  if (entry?.author !== undefined) {
+    if (typeof entry.author !== "string" || entry.author.length>60) throw Error("Invalid author alias.");
+    extras.author=entry.author.trim();
+  }
+  if (entry?.tags !== undefined) {
+    if (!Array.isArray(entry.tags) || entry.tags.length>8 || !entry.tags.every(tag=>
+      typeof tag==="string" && tag.trim() && tag.length<=24)) throw Error("Invalid sharing tags.");
+    extras.tags=[...new Set(entry.tags.map(tag=>tag.trim()))];
   }
   if (retainSource && entry?.source !== undefined) {
     if (entry.source !== "image") throw Error("Invalid puzzle source.");
@@ -47,7 +56,7 @@ function verifyState(data, builtins, validate) {
   const int = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
   const tally = v => object(v) && int(v.elapsed, maxTime) &&
     ["errors", "hints", "undos"].every(k => int(v[k], 1000000));
-  require(object(data) && [2,3].includes(data.version) && object(data.settings) &&
+  require(object(data) && [2,3,4].includes(data.version) && object(data.settings) &&
     ["light","dark"].includes(data.settings.theme));
   require(Array.isArray(data.custom) && data.custom.length <= puzzleLimit);
   const puzzles = new Map(builtins.map(entry => [entry.id, entry.puzzle]));
@@ -94,13 +103,14 @@ function verifyState(data, builtins, validate) {
       width:draft.width, height:draft.height, marks:draft.marks, preview:draft.preview, ...puzzleExtras(draft),
       ...history(draft, length)}];
   }));
-  const progress = Object.fromEntries(Object.entries(data.progress).map(([id, draft]) => {
-    const puzzle = puzzles.get(id);
+  function verifyProgress(puzzle,draft) {
     require(puzzle && tally(draft) && (draft.paused === undefined || typeof draft.paused === "boolean") && Array.isArray(draft.marks) &&
       draft.marks.length === puzzle.cols.length * puzzle.rows.length &&
       draft.marks.every(mark => [-1, 0, 1].includes(mark)));
-    return [id, {marks:draft.marks, elapsed:draft.elapsed, paused:draft.paused === true, errors:draft.errors, hints:draft.hints, undos:draft.undos, ...history(draft, draft.marks.length)}];
-  }));
+    return {marks:draft.marks, elapsed:draft.elapsed, paused:draft.paused === true, errors:draft.errors,
+      hints:draft.hints, undos:draft.undos, ...history(draft,draft.marks.length)};
+  }
+  const progress=Object.fromEntries(Object.entries(data.progress).map(([id,draft])=>[id,verifyProgress(puzzles.get(id),draft)]));
   const completed = new Set();
   const records = data.records.map(record => {
     require(tally(record) && text(record.id, 1, 80) && text(record.name, 1, 80) &&
@@ -162,7 +172,27 @@ function verifyState(data, builtins, validate) {
     const created = new Set(journey.created), finished = new Set(journey.finished);
     require(journey.images.every(id=>created.has(id)) && [...Object.keys(levels),...journey.recent].every(id=>finished.has(id)));
   }
-  return {version:3, drafts, journey, settings:{theme:settings.theme, errors:settings.errors ?? true,
+  const daily=freshDaily();
+  if (data.version===4) {
+    require(object(data.daily) && object(data.daily.progress) && object(data.daily.records));
+    for (const [date,draft] of Object.entries(data.daily.progress)) {
+      require(dailyDate(date)!==null);
+      daily.progress[date]=verifyProgress(dailyEntry(date).puzzle,draft);
+    }
+    function score(value) {
+      require(tally(value));
+      return {elapsed:value.elapsed,hints:value.hints,errors:value.errors,undos:value.undos};
+    }
+    for (const [date,record] of Object.entries(data.daily.records)) {
+      require(dailyDate(date)!==null && object(record) && int(record.attempts,1_000_000) && record.attempts>0 &&
+        int(record.clean,record.attempts) && int(record.hints,Number.MAX_SAFE_INTEGER));
+      const first=score(record.first),best=score(record.best);
+      require(!isBetterScore(first,best) && record.hints>=Math.max(best.hints,first.hints) &&
+        ((first.errors>0 && best.errors>0) || record.clean>=1));
+      daily.records[date]={first,best,attempts:record.attempts,clean:record.clean,hints:record.hints};
+    }
+  }
+  return {version:4, drafts, journey, daily, settings:{theme:settings.theme, errors:settings.errors ?? true,
     zoom:settings.zoom, "draw-zoom":settings["draw-zoom"]}, best, custom, progress,
     favorites:ids(data.favorites), recent:ids(data.recent), completed:ids(data.completed), records};
 }

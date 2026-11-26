@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="moonpicross-studio-version" content="0.4.0">
+  <meta name="moonpicross-studio-version" content="0.5.0">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>MoonPicross Studio</title>
   <link rel="stylesheet" href="styles.css">
@@ -13,6 +13,8 @@
     <a class="brand" href="#library"><span class="logo" aria-hidden="true">◩</span> MoonPicross <span class="brand-sub">Studio</span></a>
     <nav aria-label="Main navigation">
       <a href="#library" data-route="library">Library</a>
+      <a href="#daily" data-route="daily">Daily</a>
+      <a href="#share" data-route="share">Share</a>
       <a href="#image" data-route="image">Image</a>
       <a href="#campaign" data-route="campaign">Chapters</a>
       <a href="#create" data-route="create">Create</a>
@@ -179,6 +181,56 @@
     <div id="chapters"></div>
   </section>
 
+  <section id="share-page" data-page hidden>
+    <h1>Share center</h1>
+    <div class="image-layout">
+      <section class="surface">
+        <h2>Share a custom puzzle</h2>
+        <div class="photo-controls">
+          <label>Puzzle <select id="share-select"></select></label>
+          <label>Public author alias <input id="share-author" maxlength="60" placeholder="Anonymous"></label>
+          <label>Tags, separated by commas <input id="share-tags" maxlength="210"></label>
+        </div>
+        <button class="primary" id="build-share">Create share code</button>
+        <p id="share-status" role="status"></p>
+        <label for="share-output">Text share code</label>
+        <textarea id="share-output" rows="4" readonly></textarea>
+        <button id="copy-share" disabled>Copy share code</button>
+        <canvas id="share-card" width="652" height="440" hidden aria-label="Puzzle share card"></canvas>
+        <button id="download-card" disabled>Download PNG card</button>
+      </section>
+      <section class="surface">
+        <h2>Import a puzzle</h2>
+        <label for="share-input">Paste share code</label>
+        <textarea id="share-input" rows="4" maxlength="24000"></textarea>
+        <div class="toolbar"><button id="share-import">Verify and import</button>
+          <label class="file button">Import QR image <input id="qr-import" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
+        <p id="import-status" role="status"></p>
+      </section>
+    </div>
+    <section class="surface" id="qr-page-panel">
+      <h2>QR code</h2><p id="qr-status">Create a share code to show its QR here.</p>
+      <canvas id="share-qr" hidden aria-label="Puzzle sharing QR code"></canvas>
+      <button id="download-qr" disabled>Download QR PNG</button>
+    </section>
+  </section>
+  <section id="daily-page" data-page hidden>
+    <h1>Daily challenge</h1>
+    <p>One fixed challenge for each UTC date. Previous dates are playable.</p>
+    <section class="surface">
+      <label for="daily-date">Date (UTC)</label> <input id="daily-date" type="date">
+      <h2 id="daily-name"></h2><p id="daily-size"></p><p id="daily-score"></p>
+      <p id="daily-status" role="status"></p>
+      <button class="primary" id="daily-start">Start challenge</button>
+      <a href="#daily-records" class="button">Personal challenge records</a>
+    </section>
+  </section>
+  <section id="daily-records-page" data-page hidden>
+    <h1>Challenge records</h1><p>Personal results stored on this device.</p>
+    <a href="#daily" class="button">Daily challenge</a>
+    <div class="surface"><dl id="daily-stats"></dl></div><div id="daily-history" class="results"></div>
+  </section>
+
   <section id="result-page" data-page hidden>
     <a href="#records">← Play records</a>
     <h1 id="result-title"></h1>
@@ -227,8 +279,13 @@
 <script src="engine.js"></script>
 <script src="catalog.js"></script>
 <script src="journey.js"></script>
+<script src="daily-puzzles.js"></script>
+<script src="daily.js"></script>
 <script src="storage.js"></script>
 <script src="app.js"></script>
 <script src="image.js"></script>
+<script src="qr-encode.js"></script>
+<script src="qr-decode.js"></script>
+<script src="share.js"></script>
 </body>
 </html>

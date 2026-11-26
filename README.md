@@ -4,7 +4,7 @@ MoonPicross is a MoonBit library for solving, generating and verifying black-and
 
 [Online Studio](https://jojochensmart-lab.github.io/moonpicross/) · [Offline download](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v0.1.0) · [GitHub](https://github.com/jojochensmart-lab/moonpicross) · [Mooncakes](https://mooncakes.io/docs/jojochensmart-lab/moonpicross)
 
-This development branch contains Studio v0.4.0. The core package version and published links continue to follow the separate library release. Mooncakes, the public demo and the offline release currently provide v0.1.0. The v0.2.0 candidate has passed [Windows and Linux CI](https://github.com/jojochensmart-lab/moonpicross/actions/runs/45604621651).
+This development branch contains Studio v0.5.0. The core package version and published links continue to follow the separate library release. Mooncakes, the public demo and the offline release currently provide v0.1.0. The v0.2.0 candidate has passed [Windows and Linux CI](https://github.com/jojochensmart-lab/moonpicross/actions/runs/45604621651).
 
 ## Install the core
 
@@ -42,7 +42,7 @@ Put the example in an executable package. The [solve example](examples/solve/mai
 
 ## Use Studio
 
-To try the current development Studio, run `node scripts/build-studio.mjs` and open `studio/index.html`. For the standalone v0.4.0 ZIP, extract it and open the included `studio/index.html`. The published demo and release links above refer to v0.1.0.
+To try the current development Studio, run `node scripts/build-studio.mjs` and open `studio/index.html`. For the standalone v0.5.0 ZIP, extract it and open the included `studio/index.html`. The published demo and release links above refer to v0.1.0.
 
 Choose a puzzle from the library. Mark every black and empty square to finish. Use the Fill and Mark empty tools on touch screens, or arrows, Space and X from the keyboard. The timer pauses while the board is hidden or you are viewing a solution preview. Progress, records, favorites and settings are kept in this browser. Export a backup from Settings before switching browsers or clearing site data.
 
@@ -61,6 +61,8 @@ Clue arrays list contiguous black runs in reading order. An empty clue is an emp
 | Edit and play | [Studio](https://jojochensmart-lab.github.io/moonpicross/) | Interactive puzzle, file exchange and step-by-step evidence |
 
 Studio also converts local PNG, JPEG and WebP files to puzzles. Open Image for crop and threshold tools, Chapters for the campaign, or Profile for achievements.
+
+Use Share to create a text code, QR image or puzzle card. The Daily page provides the same puzzle for each UTC date and keeps a separate personal record.
 
 ## Build and verify from source
 

@@ -143,3 +143,9 @@ dd { margin: 0; font-variant-numeric: tabular-nums }
 .badge[data-earned=true] { border-color:var(--accent) }
 @media (max-width:800px) { .image-layout { grid-template-columns:minmax(0,1fr) } }
 .level-thumbnail { width:2.75rem; height:2.75rem; image-rendering:pixelated; background:var(--tint); border-radius:.3rem; float:right }
+
+#share-input, #share-output { width:100%; display:block; margin-block:.5rem }
+#share-card,#share-qr { display:block; max-width:100%; height:auto; margin-block:.75rem }
+#share-qr { image-rendering:pixelated }
+#qr-page-panel { margin-block:1rem }
+.daily-selected { outline:2px solid var(--accent) }

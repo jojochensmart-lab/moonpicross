@@ -89,7 +89,7 @@ try {
     });
   }
   async function evaluate(expression) {
-    const answer = await send("Runtime.evaluate", { expression, returnByValue: true });
+    const answer = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise:true });
     if (answer.exceptionDetails) {
       const details = answer.exceptionDetails;
       throw new Error(details.exception?.description ?? details.text);
@@ -555,7 +555,7 @@ try {
   await unlink(modernBackup);
   await click("#backup");
   const modern = JSON.parse(await waitFor(() => readFile(modernBackup,"utf8")));
-  assert.equal(modern.version,3);
+  assert.equal(modern.version,4);
   assert.equal(modern.journey.images.length,1);
   assert.equal(Object.keys(modern.journey.levels).length,campaignIds.length);
   assert.equal(modern.journey.badges.length,new Set(modern.journey.badges).size);
@@ -567,6 +567,117 @@ try {
   await go("records");
   await has('[data-badge="chapter"]',"Unlocked");
 
+  await go("share");
+  await waitFor(()=>evaluate('!document.querySelector("#share-page").hidden'));
+  const shareId = await evaluate('state.custom.find(entry=>entry.name==="Camera Diamond").id');
+  await fill("share-select",shareId);
+  await evaluate('document.querySelector("#share-select").onchange()');
+  await fill("share-author","Puzzle Studio");
+  await fill("share-tags","camera, classic");
+  await click("#build-share");
+  await has("#share-status","Share code ready");
+  const code=await evaluate('document.querySelector("#share-output").value');
+  assert.match(code,/^MP2\./);
+  await click("#copy-share");
+  await waitFor(()=>evaluate('document.querySelector("#share-status").textContent.match(/copied|selected/i)?.[0]'));
+  await click("#download-card");
+  await click("#download-qr");
+  const cardFile=join(downloads,"moonpicross-card.png"), qrFile=join(downloads,"moonpicross-qr.png");
+  for (const file of [cardFile,qrFile]) {
+    const png=await waitFor(()=>readFile(file));
+    assert.equal(png.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+  }
+  await chooseFile(qrFile,"#qr-import");
+  await has("#import-status","Verified puzzle added");
+  assert.equal(await evaluate('document.querySelector("#share-input").value'), code);
+  await click("#share-import");
+  await has("#import-status","already in your library");
+  await fill("share-input",code.slice(0,-1)+(code.endsWith("0")?"1":"0"));
+  await click("#share-import");
+  await has("#import-status","checksum mismatch");
+  await fill("share-input","A".repeat(24001));
+  await click("#share-import");
+  await has("#import-status","exceeds the input limit");
+  const legacyCode = await evaluate(`encodeShare({...state.custom.find(entry=>entry.id===${JSON.stringify(shareId)}),
+    name:"Legacy MP1 Photo",author:"",tags:[]},1)`);
+  await fill("share-input",legacyCode);
+  await click("#share-import");
+  await has("#import-status","Verified puzzle added");
+  await fill("share-input",await evaluate(`encodeShare({name:"Unverified",description:"",author:"",tags:[],
+    puzzle:{version:1,rows:[[1],[1]],cols:[[1],[1]]}})`));
+  await click("#share-import");
+  await has("#import-status","Multiple solutions");
+  await fill("share-input",await evaluate(`(async()=>{
+    const packed=await shareTransform(shareEncoder.encode("x".repeat(12500)),new CompressionStream("deflate"),12000);
+    return "MP2."+shareBase64(packed)+"."+await shareDigest(packed);
+  })()`));
+  await click("#share-import");
+  await has("#import-status","oversized share payload");
+  await evaluate('shareQR("A".repeat(1601))');
+  await has("#qr-status","Use the full text code.");
+
+  await go("daily");
+  await waitFor(()=>evaluate('!document.querySelector("#daily-page").hidden'));
+  const today=await evaluate("dailyToday()");
+  assert.equal(await evaluate('document.querySelector("#daily-date").value'),today);
+  const beforeMidnight = await evaluate('dateFromTime(Date.parse("2026-03-31T23:59:59.999Z"))');
+  assert.equal(beforeMidnight,"2026-03-31");
+  assert.equal(await evaluate('dateFromTime(Date.parse("2026-04-01T00:00:00.000Z"))'),"2026-04-01");
+  const todayPuzzle = await evaluate("JSON.stringify(dailyEntry(dailyToday()))");
+  for (const timezoneId of ["Asia/Shanghai","America/Los_Angeles","Etc/UTC"]) {
+    await send("Emulation.setTimezoneOverride",{timezoneId});
+    assert.equal(await evaluate("JSON.stringify(dailyEntry(dailyToday()))"),todayPuzzle);
+  }
+  const ordinary = await evaluate("JSON.stringify([state.records,state.best,state.journey.levels])");
+  const playDay = async (date, assisted = false) => {
+    await go("daily/"+date);
+    await has("#daily-name",date);
+    await click("#daily-start");
+    await waitFor(()=>evaluate(`game?.entry.daily && game.entry.id===${JSON.stringify(date)}`),date);
+    await evaluate(`(()=>{
+      const cells=Array.from(document.querySelectorAll("#board .cell"));
+      if (${assisted}) {
+        document.getElementById(game.solution[0] ? "cross-mode" : "fill-mode").click();
+        cells[0].click();
+        document.getElementById("hint").click();
+      }
+      document.getElementById("fill-mode").click();
+      cells.forEach((cell,i)=>{if (game.solution[i]===1 && game.marks[i]!==1) cell.click()});
+      document.getElementById("cross-mode").click();
+      cells.forEach((cell,i)=>{if (game.solution[i]===0 && game.marks[i]!==0) cell.click()});
+    })()`);
+    await has("#finish-summary","Daily challenge");
+    await click("#open-result");
+    await has("#daily-history",date);
+  };
+  await playDay("2026-02-01",true);
+  await playDay("2026-02-02");
+  await playDay("2026-02-02");
+  await has("#daily-history","2 attempts");
+  assert.equal(await evaluate("JSON.stringify([state.records,state.best,state.journey.levels])"),ordinary);
+  await send("Page.reload");
+  await has("#daily-history","2026-02-01");
+  await has("#daily-stats","2 days");
+  await go("settings");
+  await waitFor(()=>evaluate('!document.querySelector("#settings-page").hidden'));
+  await unlink(modernBackup);
+  await click("#backup");
+  const sharedBackup=JSON.parse(await waitFor(()=>readFile(modernBackup,"utf8")));
+  assert.equal(sharedBackup.version,4);
+  assert.equal(sharedBackup.daily.records["2026-02-02"].attempts,2);
+  assert.equal(sharedBackup.daily.records["2026-02-01"].hints,1);
+  assert.equal(sharedBackup.daily.records["2026-02-01"].first.errors,1);
+  assert.equal(sharedBackup.daily.records["2026-02-02"].clean,2);
+  assert.ok(sharedBackup.custom.some(puzzle=>puzzle.author==="Puzzle Studio" && puzzle.tags.includes("camera")));
+  await chooseFile(modernBackup,"#restore");
+  await has("#notice","Backup is valid");
+  await click("#apply-backup");
+  await has("#notice","Backup restored");
+  await go("daily-records");
+  await has("#daily-history","2026-02-02");
+
+  await go("records");
+  await has("#results","First completion");
   const key = "moonpicross-studio-v1";
   await evaluate('localStorage.setItem("moonpicross-studio-v1", "{ damaged")');
   await send("Page.reload");
