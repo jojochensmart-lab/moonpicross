@@ -41,6 +41,10 @@
         <label class="check"><input type="checkbox" id="favorites-only"> Favorites</label>
       </div>
     </div>
+    <details class="surface"><summary>New to nonograms?</summary>
+      <p>Each clue gives the lengths of filled groups in order. Groups need at least one empty cell between them. Start with Little Diamond and look for a clue that fills the whole line.</p>
+      <p>Size groups describe clue and board workload. The game shows solver complexity separately.</p>
+    </details>
     <h3>Built-in puzzles</h3><div id="builtins" class="cards"></div>
     <div class="section-title custom-title"><h3>My puzzles</h3><a class="button" href="#create">New puzzle</a></div>
     <div id="custom" class="cards"></div>
@@ -58,9 +62,11 @@
           <button id="undo">Undo</button><button id="redo">Redo</button>
           <button id="hint">Hint</button><button id="check">Check marks</button>
         </div>
+        <label for="zoom">Cell size</label> <input id="zoom" type="range" min="18" max="44" value="30">
         <div id="board-shell"><div id="board" aria-label="Nonogram board"></div></div>
         <p id="status" class="status" role="status"></p>
-        <p id="controls" class="muted">Arrow keys move. Space marks with the selected tool. X or right-click marks an empty cell.</p>
+        <button id="open-result" hidden>View result</button>
+        <p id="controls" class="muted">Arrow keys move. Space marks with the selected tool. X, right-click or touch and hold marks an empty cell. Ctrl/⌘+Z undoes and Ctrl/⌘+Shift+Z redoes.</p>
       </div>
       <aside class="surface side-panel">
         <h2>This game</h2><dl id="game-tallies"></dl>
@@ -83,6 +89,11 @@
           <button id="draw-undo">Undo</button><button id="draw-redo">Redo</button>
           <button id="derive">Preview clues</button>
         </div>
+        <div class="toolbar">
+          <label for="drafts">Saved drafts</label><select id="drafts"></select>
+          <button id="discard-draft" disabled>Clear this draft</button>
+        </div>
+        <label for="draw-zoom">Cell size</label> <input id="draw-zoom" type="range" min="18" max="44" value="30">
         <div id="draw-shell"><div id="drawing" aria-label="Drawing canvas"></div></div>
         <div id="preview-section" hidden><h2>Clue preview</h2><div id="preview-shell"><div id="preview" aria-label="Clue preview"></div></div></div>
         <p id="create-status" class="status" role="status"></p>
@@ -96,7 +107,9 @@
         <p id="create-metrics" class="muted"></p>
         <details>
           <summary>Generate from a seed</summary>
-          <label for="size">Square size</label><input id="size" type="number" min="5" max="15" value="5">
+          <label for="size">Width</label><input id="size" type="number" min="5" max="20" value="5">
+          <label for="gen-height">Height (blank for square)</label><input id="gen-height" type="number" min="5" max="20">
+          <label for="density">Target fill %</label><input id="density" type="number" min="20" max="75" value="45">
           <label for="seed">Seed</label><input id="seed" type="number" min="0" max="4294967295" value="7">
           <label for="level">Search complexity</label>
           <select id="level"><option value="">Any</option><option>Easy</option><option>Normal</option><option>Hard</option><option>Expert</option></select>
@@ -104,6 +117,13 @@
         </details>
       </aside>
     </div>
+  </section>
+
+  <section id="result-page" data-page hidden>
+    <a href="#records">← Play records</a>
+    <h1 id="result-title"></h1>
+    <div class="surface"><h2>Completed puzzle</h2><dl id="result-detail"></dl></div>
+    <p><a href="#library">Choose another puzzle</a></p>
   </section>
 
   <section id="records-page" data-page hidden>

@@ -13,6 +13,31 @@ const catalogArt = [
     ["18","18","16","14","12","10","8","6","4","2","2","4","6","8","10","12","14","16","18","18"]]
 ];
 
+// Each drawing has its own silhouette. Pixel scaling keeps the silhouette legible.
+const pixelDrawings = [
+  ["cross","Crossroads","Shapes","✚",5,["..#..","..#..","#####","..#..","..#.."]],
+  ["letter-l","Letter L","Symbols","L",5,["##...","##...","##...","##...","#####"]],
+  ["steps","Staircase","Shapes","▟",5,["#....","##...","###..","####.","#####"]],
+  ["arrow","Up Arrow","Symbols","↑",5,["..#..",".###.","#####","..#..","..#.."]],
+  ["cup","Teacup","Objects","♨",10,[".....","####.","#####","####.","....."]],
+  ["key","Door Key","Objects","⚿",10,["###..","#####","###.#",".....","....."]],
+  ["letter-t","Letter T","Symbols","T",10,["#####","..#..","..#..","..#..","..#.."]],
+  ["boat","Sailboat","Objects","⛵",10,["..#..",".##..","###..","#####","#####"]],
+  ["house","Garden House","Objects","⌂",15,["..#..",".###.","#####",".###.",".###."]],
+  ["fork","Table Fork","Objects","⋔",15,["#.#.#","#.#.#","#####","..#..","..#.."]],
+  ["cactus","Desert Cactus","Nature","♧",15,["..#..","#.#..","###.#","..###","..#.."]],
+  ["lamp","Desk Lamp","Objects","◒",15,[".###.","#####","..#..","..#..",".###."]],
+  ["umbrella","Umbrella","Objects","☂",20,["..#..",".###.","#####","..#..",".##.."]],
+  ["fish","Lake Fish","Nature","◀",20,[".##.#","#####","####.",".##..","....."]],
+  ["rocket","Rocket","Objects","▲",20,["..#..",".###.",".###.","#####","#.#.#"]],
+  ["ring","Square Ring","Shapes","□",20,["#####","#...#","#...#","#...#","#####"]]
+];
+for (const [id,name,category,icon,width,lines] of pixelDrawings) {
+  const scale = width / 5;
+  const art = lines.flatMap(line => Array(scale).fill([...line].map(pixel => pixel.repeat(scale)).join("")));
+  catalogArt.push([id,name,category,"",icon,width,art]);
+}
+
 function artBits(width, lines) {
   return lines.map(line => {
     if (line.length === width) return line.replaceAll("#", "1").replaceAll(".", "0");
@@ -24,7 +49,10 @@ function artBits(width, lines) {
 
 function builtInCatalog(engine) {
   return catalogArt.map(([id, name, category, description, icon, width, lines]) => ({
-    id, name, category, description, icon,
+    id, name, category, icon,
+    description,
+    workload: ({5:"Starter · Short lines",10:"Standard · Moderate grid",
+      15:"Advanced · More clues",20:"Challenge · Long lines"})[width],
     puzzle: engine("derive_grid", width, lines.length, artBits(width, lines))
   }));
 }

@@ -21,6 +21,8 @@ const catalog = await readFile(new URL("../studio/catalog.js", import.meta.url),
 const puzzles = runInNewContext(catalog + "\nbuiltInCatalog(engine)", {
   engine: (fn, ...args) => JSON.parse(globalThis[fn](...args))
 });
+assert.equal(puzzles.length,20);
+assert.equal(new Set(puzzles.map(entry => JSON.stringify(entry.puzzle))).size,20);
 for (const entry of puzzles) {
   const actual = JSON.parse(globalThis.analyze_puzzle(JSON.stringify(entry.puzzle), false));
   assert.equal(actual.status, "Unique", entry.name);
@@ -32,4 +34,9 @@ assert.ok(JSON.parse(globalThis.derive_grid(31,2,"00")).error);
 assert.ok(JSON.parse(globalThis.derive_grid(2,2,"111x")).error);
 assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify({version:1,rows:[[1],[1]],cols:[[1],[1]]}), false)).status,"Multiple");
 assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify({version:1,rows:[[1]],cols:[[]]}), false)).status,"NoSolution");
-console.log("Studio catalog and rectangular bridge: four unique puzzles, shape and solve status checks passed");
+const originalSeed = globalThis.generate_puzzle(5,7,"Easy");
+assert.equal(globalThis.generate_square(5,7,"Easy",45), originalSeed);
+const large = JSON.parse(globalThis.generate_square(20,175,"",45));
+assert.ok(!large.error, large.error);
+assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify(large.puzzle),false)).status,"Unique");
+console.log("Studio catalog and rectangular bridge: twenty unique puzzles, shape and solve status checks passed");

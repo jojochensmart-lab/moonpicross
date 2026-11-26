@@ -18,6 +18,7 @@ options(
         "analyze_puzzle",
         "derive_puzzle",
         "generate_puzzle",
+        "generate_square",
       ],
     },
   },

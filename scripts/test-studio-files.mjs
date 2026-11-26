@@ -102,12 +102,15 @@ try {
   async function click(selector) {
     assert.equal(await evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node || node.disabled) return false; node.click(); return true; })()`), true, selector);
   }
-  async function confirmClick(selector) {
-    const dialog = new Promise(done => events.set("Page.javascriptDialogOpening", done));
+  async function confirmClick(selector, dialogs = 1) {
+    let dialog = new Promise(done => events.set("Page.javascriptDialogOpening", done));
     const action = click(selector);
-    const opened = await Promise.race([dialog, delay(5000, null, {ref:false})]);
-    assert.equal(opened?.type, "confirm", selector);
-    await send("Page.handleJavaScriptDialog", {accept:true});
+    for (let i = 0; i < dialogs; i++) {
+      const opened = await Promise.race([dialog, delay(5000, null, {ref:false})]);
+      assert.equal(opened?.type, "confirm", selector);
+      if (i + 1 < dialogs) dialog = new Promise(done => events.set("Page.javascriptDialogOpening", done));
+      await send("Page.handleJavaScriptDialog", {accept:true});
+    }
     await action;
   }
   async function fill(id, value) {
@@ -133,7 +136,7 @@ try {
   const mark = index => click(`#board button.cell[data-probe-index="${index}"]`);
   const indexBoard = () => evaluate("document.querySelectorAll('#board button.cell').forEach((node,i)=>node.dataset.probeIndex=i)");
   await waitFor(() => evaluate('document.readyState === "complete" && !!document.querySelector("#builtins .card")'));
-  await count("#builtins .card", 4);
+  await count("#builtins .card", 20);
   const homeShot = await send("Page.captureScreenshot");
   await writeFile(join(folder, "library.png"), Buffer.from(homeShot.data, "base64"));
   await click('[data-id="diamond"] .card-head button');
@@ -147,7 +150,7 @@ try {
   await fill("search", "");
   await fill("dimension", "20 × 20");
   await evaluate('document.querySelector("#dimension").dispatchEvent(new Event("input"))');
-  await count("#builtins .card", 1);
+  await count("#builtins .card", 5);
   await has("#builtins", "Hourglass");
   await fill("dimension", "");
   await evaluate('document.querySelector("#dimension").dispatchEvent(new Event("input"))');
@@ -170,6 +173,7 @@ try {
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#game-tallies dd"), el => el.textContent)'), ["12", "1", "1"]);
   assert.equal(await evaluate('document.querySelectorAll("#board .cell.white").length'), 1);
   assert.notEqual(await evaluate('document.querySelector("#clock").textContent'), "0:00");
+  assert.equal(await evaluate('document.querySelector("#undo").disabled'), false);
   await click("#solve");
   await has("#status", "Solution preview.");
   assert.ok(await evaluate('document.querySelector("#steps").children.length'));
@@ -178,6 +182,8 @@ try {
   await click("#cross-mode");
   for (const i of [1,3,4,5,9,15,19,20,21,23,24]) await mark(i);
   await has("#status", "Puzzle completed");
+  await click("#open-result");
+  await has("#result-detail", "First completion");
   await go("records");
   await has("#results", "First completion");
   await has("#results", "12 errors · 1 hints · 1 undos");
@@ -191,8 +197,16 @@ try {
   await click("#drawing button:nth-child(1)");
   await click("#drawing button:nth-child(2)");
   await click("#draw-undo");
+  await send("Page.reload");
+  await has("#create-status", "Draft restored");
+  await count("#drawing .cell", 6);
+  await count("#drawing .cell.black", 1);
   await click("#draw-redo");
+  await count("#drawing .cell.black", 2);
   await click("#derive");
+  await send("Page.reload");
+  await has("#create-status", "Draft restored");
+  await count("#preview .cell", 6);
   await count("#preview .cell", 6);
   await click("#verify");
   await has("#create-status", "Unique solution");
@@ -206,6 +220,8 @@ try {
   await go("library");
   await has("#custom", "Test Rectangle");
   await evaluate('Array.from(document.querySelectorAll("#custom button")).find(b => b.textContent === "Edit").click()');
+  await has("#create-status", "Draft restored");
+  await click("#verify");
   await has("#create-status", "Unique solution");
   assert.equal(await evaluate('document.querySelector("#puzzle-name").value'), "Test Rectangle");
   assert.equal(await evaluate('document.querySelectorAll("#drawing .black").length'), 2);
@@ -246,8 +262,14 @@ try {
   await chooseFile(limitPuzzle);
   await has("#create-status", "Search budget reached");
   assert.equal(await evaluate('document.querySelector("#save-custom").disabled'), true);
+  await fill("gen-height", "7");
   await click("#generate");
   await has("#create-status", "Unique puzzle generated");
+  await count("#drawing .cell", 35);
+  const rectangle = await evaluate("JSON.stringify(drawing.puzzle)");
+  await click("#generate");
+  await has("#create-status", "Unique puzzle generated");
+  assert.equal(await evaluate("JSON.stringify(drawing.puzzle)"), rectangle);
 
   await go("settings");
   await fill("theme", "dark");
@@ -290,6 +312,39 @@ try {
   await send("Input.dispatchTouchEvent", {type:"touchStart",touchPoints:[center]});
   await send("Input.dispatchTouchEvent", {type:"touchEnd",touchPoints:[]});
   await count("#board .cell.white", 1);
+  await click("#fill-mode");
+  const nextCell = {x:center.x + 29, y:center.y};
+  await send("Input.dispatchTouchEvent", {type:"touchStart",touchPoints:[nextCell]});
+  await delay(525);
+  await send("Input.dispatchTouchEvent", {type:"touchEnd",touchPoints:[]});
+  await count("#board .cell.white", 2);
+  await count("#board .cell.black", 0);
+  await click("#undo");
+  await count("#board .cell.white", 1);
+  await fill("zoom", "38");
+  await evaluate('document.querySelector("#zoom").dispatchEvent(new Event("input"))');
+  assert.equal(await evaluate('document.querySelector("#board .cell").getBoundingClientRect().width'), 38);
+  const gesture = await evaluate(`(() => {
+    const shell = document.querySelector("#board-shell");
+    shell.scrollIntoView({block:"center"});
+    const rect = shell.getBoundingClientRect();
+    return {x:rect.left+rect.width-32,y:Math.min(rect.top+110,innerHeight-32)};
+  })()`);
+  const pageBefore = await evaluate("scrollY");
+  await send("Input.dispatchTouchEvent", {type:"touchStart",touchPoints:[gesture]});
+  for (const dx of [22,53,90,135]) {
+    await send("Input.dispatchTouchEvent", {type:"touchMove",touchPoints:[{x:gesture.x-dx,y:gesture.y}]});
+    await delay(20);
+  }
+  await send("Input.dispatchTouchEvent", {type:"touchEnd",touchPoints:[]});
+  await waitFor(() => evaluate('document.querySelector("#board-shell").scrollLeft > 0'), "touch pan of grid");
+  await count("#board .cell.white", 1);
+  await count("#board .cell.black", 0);
+  assert.equal(await evaluate("scrollY"), pageBefore);
+  await send("Emulation.setDeviceMetricsOverride", {width:850,height:420,deviceScaleFactor:1,mobile:true});
+  await count("#board .cell", 400);
+  assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+  await evaluate('document.querySelector("#board-shell").scrollLeft = 0');
   await evaluate("document.querySelector('#board .cell').focus()");
   await send("Input.dispatchKeyEvent", {type:"rawKeyDown",key:"ArrowLeft",code:"ArrowLeft",windowsVirtualKeyCode:37});
   assert.match(await evaluate("document.activeElement.getAttribute('aria-label')"), /^Row 1, column 1/);
@@ -308,10 +363,38 @@ try {
   await has("#recent", "Hourglass");
   await has("#custom", "Test Rectangle");
   await evaluate('document.querySelector("#custom .toolbar button:last-child").id = "probe-delete"');
-  await confirmClick("#probe-delete");
+  await confirmClick("#probe-delete", 2);
   await has("#custom", "No matching custom puzzles");
+  await go("create");
+  await has("#create-status", "Draft restored");
+  await fill("width", "30");
+  await fill("height", "24");
+  await click("#edit");
+  await count("#drawing .cell", 720);
+  await click("#drawing .cell");
+  await count("#drawing .cell.black", 1);
+  await confirmClick("#discard-draft");
+  await count("#drawing .cell", 25);
   await go("records");
   await has("#results", "First completion");
+  const key = "moonpicross-studio-v1";
+  await evaluate('localStorage.setItem("moonpicross-studio-v1", "{ damaged")');
+  await send("Page.reload");
+  await has("#notice", "Recovered the previous valid autosave");
+  await has("#results", "First completion");
+  await evaluate('localStorage.clear()');
+  const legacy = {version:1, settings:{theme:"dark"}, custom:[], progress:{}, favorites:["diamond"], recent:[], records:[], completed:[]};
+  await evaluate("localStorage.setItem(" + JSON.stringify(key) + "," + JSON.stringify(JSON.stringify(legacy)) + ")");
+  await send("Page.reload");
+  await waitFor(() => evaluate('document.documentElement.dataset.theme === "dark"'), "legacy theme");
+  await go("library");
+  await waitFor(() => evaluate(`document.querySelector('[data-id="diamond"] .card-head button')?.getAttribute("aria-pressed") === "true"`), "legacy favorite");
+  await evaluate('localStorage.setItem("moonpicross-studio-v1", "{broken"); localStorage.setItem("moonpicross-studio-v1-recovery", "{also broken")');
+  await send("Page.reload");
+  await has("#notice", "It has been preserved");
+  await click('[data-id="diamond"] .card-head button');
+  await has("#notice", "Autosave failed");
+  assert.equal(await evaluate('localStorage.getItem("moonpicross-studio-v1")'), "{broken");
   passed = true;
   console.log("Studio product and disk round trip passed: " + folder);
 } finally {

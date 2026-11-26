@@ -63,14 +63,19 @@ pub fn derive_grid(width : Int32, height : Int32, bits : String) -> String {
 
 ///|
 pub fn generate_puzzle(size : Int32, seed : UInt32, target : String) -> String {
-  if size < 5 || size > 15 {
-    return error("Select a size from 5 to 15.")
+  generate_square(size, seed, target, 45)
+}
+
+///|
+pub fn generate_square(size : Int32, seed : UInt32, target : String, density : Int32) -> String {
+  if size < 5 || size > 20 || density < 20 || density > 75 {
+    return error("Select a size from 5 to 20 and density from 20 to 75.")
   }
   let level = if target == "" { None } else { Some(target) }
   let config : @core.GenerationConfig = {
     size,
     seed,
-    density: 45,
+    density,
     attempts: 24,
     limits: @core.Limits::default(),
     level,

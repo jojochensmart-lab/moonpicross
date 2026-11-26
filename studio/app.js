@@ -16,7 +16,7 @@ const formatTime = ms => {
 const dimensions = puzzle => `${puzzle.cols.length} × ${puzzle.rows.length}`;
 const statusText = {
   Unique:"Unique solution", Multiple:"Multiple solutions", NoSolution:"No solution",
-  Budget:"Search budget reached. Uniqueness is unknown."
+  Budget:"Search budget reached. Uniqueness is unknown. Try a smaller or simpler pattern."
 };
 let state = freshState(), route = "", routeVersion = 0, pendingBackup;
 let game, drawing, gameGrid, drawGrid, activeSince = null, tool = 1;
@@ -29,20 +29,74 @@ function feedback(id, text, kind = "") {
   node.classList.toggle("success", kind === "success");
   if (id === "notice") node.hidden = !text;
 }
-function store(next = state) {
+let currentRaw, goodRaw, saveTimer, dirty = false, storageLocked = false;
+function store(next = state, replace = false) {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
   try {
-    localStorage.setItem(storageKey, JSON.stringify(next));
+    if (!replace && (storageLocked || localStorage.getItem(storageKey) !== currentRaw)) {
+      throw Error("Saved data changed or is damaged. Download a backup before replacing it.");
+    }
+    const raw = JSON.stringify(next);
+    if (new TextEncoder().encode(raw).length > backupLimit) throw Error("The local data limit was reached.");
+    if (raw !== currentRaw) {
+      if (goodRaw) localStorage.setItem(recoveryKey, goodRaw);
+      localStorage.setItem(storageKey, raw);
+    }
+    currentRaw = goodRaw = raw;
+    storageLocked = dirty = false;
     return true;
-  } catch {
-    feedback("notice", "Local storage is unavailable or full. Keep the tab open and download a backup.", "error");
+  } catch (error) {
+    feedback("notice", "Autosave failed. " + error.message + " Download a backup in Settings.", "error");
     return false;
   }
 }
+function queueSave() {
+  if (saveTimer === undefined) saveTimer = setTimeout(() => store(), 900);
+  dirty = true;
+}
+function flushSave() {
+  if (dirty) store();
+}
 try {
-  const raw = localStorage.getItem(storageKey);
-  if (raw) state = verifyState(JSON.parse(raw), builtins, validate);
+  currentRaw = localStorage.getItem(storageKey);
+  if (currentRaw) {
+    state = verifyState(JSON.parse(currentRaw), builtins, validate);
+    goodRaw = currentRaw;
+  }
 } catch {
-  feedback("notice", "Saved data could not be read. Restore a Studio backup in Settings.", "error");
+  storageLocked = true;
+  try {
+    const raw = localStorage.getItem(recoveryKey);
+    state = verifyState(JSON.parse(raw), builtins, validate);
+    goodRaw = raw;
+    storageLocked = false;
+    feedback("notice", "Damaged data detected. Recovered the previous valid autosave.", "error");
+    queueSave();
+  } catch {
+    feedback("notice", "Saved data is damaged. It has been preserved. Restore a valid backup in Settings to replace it.", "error");
+  }
+}
+
+// Propose deterministic rectangular patterns and let MoonBit verify each candidate.
+function generateRectangle(width, height, seed, density, level) {
+  let random = seed || 1;
+  let budgetHits = 0;
+  for (let attempt = 1; attempt <= 24; attempt++) {
+    const bits = Array.from({length:width * height}, () => {
+      random ^= random << 13;
+      random ^= random >>> 17;
+      random ^= random << 5;
+      return (random >>> 0) % 100 < density ? "1" : "0";
+    }).join("");
+    const raw = self.derive_grid(width, height, bits);
+    const report = JSON.parse(self.analyze_puzzle(raw, false));
+    if (report.status === "Budget") budgetHits++;
+    if (report.status === "Unique" && (!level || report.difficulty.level === level)) {
+      return {puzzle:report.puzzle, attempts:attempt};
+    }
+  }
+  return {error: "No verified match in 24 attempts (" + budgetHits + " solver budget limits)."};
 }
 
 let worker;
@@ -59,6 +113,8 @@ function compute(fn, ...args) {
     if (!worker) {
       const body = "const installMoonPicross = (" + globalThis.installMoonPicross.toString() + ");" + `
         installMoonPicross();
+        const generateRectangle = ${generateRectangle.toString()};
+        self.generate_rectangle = (...args) => JSON.stringify(generateRectangle(...args));
         self.onmessage = ({data:{id,fn,args}}) => {
           try { self.postMessage({id,result:JSON.parse(self[fn](...args))}); }
           catch (error) { self.postMessage({id,error:error.message}); }
@@ -134,7 +190,7 @@ async function readFile(file, limit) {
 }
 
 function allPuzzles() { return [...builtins, ...state.custom.map(entry => ({...entry, category:"Custom", icon:"✎"}))]; }
-function go(page, id) { location.hash = id ? page + "/" + id : page; }
+function go(page, id) { location.hash = id !== undefined ? page + "/" + id : page; }
 function paintLibrary() {
   const query = $("search").value.trim().toLowerCase(), size = $("dimension").value, category = $("category").value;
   const knownSizes = ["5 × 5", "10 × 10", "15 × 15", "20 × 20"];
@@ -168,16 +224,19 @@ function paintLibrary() {
     if (entry.category === "Custom") {
       actions.append(button("Edit", () => go("create", entry.id)), button("Export", () => exportPuzzle(entry)),
         button("Delete", () => {
-          if (!confirm(`Delete “${entry.name}” and its saved progress? Play records will remain.`)) return;
+          if (!confirm(`Delete “${entry.name}” and its saved progress? Play records will remain.`) || !confirm("Confirm permanent deletion of this custom puzzle.")) return;
           state.custom = state.custom.filter(puzzle => puzzle.id !== entry.id);
           for (const key of ["favorites", "recent", "completed"]) state[key] = state[key].filter(id => id !== entry.id);
           delete state.progress[entry.id];
+          for (const draft of Object.values(state.drafts)) {
+            if (draft.id === entry.id) draft.id = undefined;
+          }
           store();
           paintLibrary();
         }));
     }
     card.append(head, element("h4", entry.name), element("p", `${dim} · ${entry.category}${activity}`, "meta"),
-      element("p", entry.description), actions);
+      ...[entry.workload, entry.description].filter(Boolean).map(text => element("p", text)), actions);
     $(entry.category === "Custom" ? "custom" : "builtins").append(card);
   }
   for (const [id, empty] of [["builtins", "No built-in puzzle matches."], ["custom", "No matching custom puzzles."]]) {
@@ -223,10 +282,36 @@ function grid(container, width, height, clues, onMark) {
       const node = onMark ? button("", () => onMark(index, null)) : element("span", "");
       node.className = "cell" + ((row + 1) % 5 ? "" : " major-row") + ((col + 1) % 5 ? "" : " major-col");
       if (onMark) {
+        let press, longPress = false;
+        function cancelPress() { clearTimeout(press?.timer); press = null; }
+        node.onpointerdown = event => {
+          if (event.pointerType !== "touch") return;
+          cancelPress();
+          longPress = false;
+          const {clientX:x, clientY:y} = event;
+          press = {x,y,timer:setTimeout(() => {
+            longPress = true;
+            onMark(index, 0);
+          }, 420)};
+        };
+        node.onpointermove = event => {
+          if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) cancelPress();
+        };
+        node.onpointercancel = node.onpointerup = cancelPress;
+        node.onclick = event => {
+          if ((event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents) && longPress) {
+            longPress = false;
+            return;
+          }
+          onMark(index, null);
+        };
         node.tabIndex = index ? -1 : 0;
         node.onfocus = () => highlight(index);
         node.onpointerenter = () => highlight(index);
-        node.oncontextmenu = event => { event.preventDefault(); onMark(index, 0); };
+        node.oncontextmenu = event => {
+          event.preventDefault();
+          if (event.pointerType !== "touch" && !event.sourceCapabilities?.firesTouchEvents) onMark(index, 0);
+        };
         node.onkeydown = event => {
           const move = {ArrowLeft:col > 0 ? -1 : 0, ArrowRight:col < width - 1 ? 1 : 0,
             ArrowUp:-width, ArrowDown:width};
@@ -264,7 +349,7 @@ function paintGrid(board, marks, expected, flagged = -1, hinted = -1, reveal = f
   }
 }
 function remember(stack, marks) {
-  if (stack.length === 100) stack.shift();
+  if (stack.length === historyLimit) stack.shift();
   stack.push(marks);
 }
 function restoreHistory(model, redo) {
@@ -293,15 +378,15 @@ function resume() {
 function saveProgress() {
   if (!game || game.done) return;
   const {entry, marks, errors, hints, undos} = game;
-  state.progress[entry.id] = {marks, errors, hints, undos, elapsed:Math.round(elapsed())};
-  store();
+  state.progress[entry.id] = {marks, errors, hints, undos, elapsed:Math.round(elapsed()), ...packHistory(game)};
+  queueSave();
 }
 function newProgress(length) {
   return {marks:Array(length).fill(-1), elapsed:0, errors:0, hints:0, undos:0};
 }
 function resetGame(entry, solution, saved) {
   game = {entry, solution, ...(saved ?? newProgress(solution.length)),
-    undo:[], redo:[], flag:-1, hinted:-1, reveal:false, preview:null, done:false};
+    ...(saved ? unpackHistory(saved) : {undo:[],redo:[]}), flag:-1, hinted:-1, reveal:false, preview:null, done:false};
   $("steps").replaceChildren();
   $("metrics").textContent = stats(entry.puzzle);
   gameGrid = grid($("board"), entry.puzzle.cols.length, entry.puzzle.rows.length, entry.puzzle, playMark);
@@ -310,6 +395,7 @@ function resetGame(entry, solution, saved) {
   completeGame();
 }
 function renderGame() {
+  $("open-result").hidden = !game.done;
   const {entry,marks,solution,flag,hinted,reveal,preview,done,undo,redo,errors,hints,undos} = game;
   paintGrid(gameGrid, preview ?? marks, solution, flag, hinted, reveal);
   $("fill-mode").setAttribute("aria-pressed", String(tool === 1));
@@ -338,6 +424,7 @@ function completeGame() {
   store();
   renderGame();
   feedback("status", `Puzzle completed in ${formatTime(elapsed)}!`, "success");
+  $("open-result").onclick = () => go("result", state.records.length - 1);
   return true;
 }
 function makeMove(index, value, hint = false) {
@@ -449,8 +536,8 @@ $("solve").onclick = async () => {
   }
 };
 
-function setDrawing(width, height, entry, solution) {
-  drawing = {width,height,id:entry?.id,marks:solution ?? blankMarks(width,height),undo:[],redo:[],
+function setDrawing(width, height, entry, solution, key, history = {undo:[], redo:[]}) {
+  drawing = {width,height,id:entry?.id,key,marks:solution ?? blankMarks(width,height),...history,
     report:null,puzzle:null,revision:0,busy:false};
   $("width").value = width;
   $("height").value = height;
@@ -462,10 +549,64 @@ function setDrawing(width, height, entry, solution) {
     drawing.marks = drawing.marks.slice();
     drawing.marks[index] = mark === 0 || drawing.marks[index] === 1 ? -1 : 1;
     invalidateDrawing();
+    captureDraft();
   });
   invalidateDrawing();
   feedback("create-status", "Fill the canvas, then preview the clues.");
 }
+function listDrafts() {
+  const options = Object.entries(state.drafts).reverse().map(([key,draft]) => {
+    const option = element("option", draft.name || "Untitled draft");
+    option.value = key;
+    return option;
+  });
+  $("drafts").replaceChildren(element("option", "Choose a draft"), ...options);
+  $("drafts").options[0].value = "";
+  $("drafts").value = drawing?.key ?? "";
+  $("discard-draft").disabled = !drawing?.key;
+}
+function captureDraft() {
+  const {width,height,id,marks,puzzle} = drawing;
+  if (!drawing.key && Object.keys(state.drafts).length >= draftLimit) {
+    feedback("notice", "Draft limit reached. Clear a saved draft before autosaving this canvas.", "error");
+    return;
+  }
+  drawing.key ??= crypto.randomUUID();
+  delete state.drafts[drawing.key];
+  state.drafts[drawing.key] = {width,height,id,marks:packMarks(marks),preview:Boolean(puzzle),
+    name:$("puzzle-name").value,description:$("description").value,...packHistory(drawing)};
+  listDrafts();
+  queueSave();
+}
+function restoreDraft(key) {
+  const draft = state.drafts[key];
+  if (!draft) return;
+  setDrawing(draft.width, draft.height, draft, unpackMarks(draft.marks), key, unpackHistory(draft));
+  if (draft.preview) previewDrawing();
+  feedback("create-status", "Draft restored. Check uniqueness again to save.", "success");
+  if (Object.keys(state.drafts).at(-1) !== key) {
+    delete state.drafts[key];
+    state.drafts[key] = draft;
+    queueSave();
+  }
+  listDrafts();
+}
+$("drafts").onchange = () => restoreDraft($("drafts").value);
+$("discard-draft").onclick = () => {
+  if (!drawing.key || !confirm("Permanently clear this saved draft?")) return;
+  const {id, key} = drawing;
+  delete state.drafts[key];
+  setDrawing(5, 5);
+  if (id) {
+    const entry = state.custom.find(item => item.id === id);
+    if (entry) populateEditor(entry, () => route === "create" && !drawing.key, false).catch(error =>
+      feedback("create-status", error.message, "error"));
+  }
+  listDrafts();
+  store();
+};
+for (const id of ["puzzle-name","description"]) $(id).oninput = captureDraft;
+
 function drawControls() {
   $("draw-undo").disabled = !drawing.undo.length;
   $("draw-redo").disabled = !drawing.redo.length;
@@ -509,13 +650,15 @@ $("edit").onclick = () => {
     return;
   }
   setDrawing(width, height);
+  captureDraft();
 };
 for (const [id, redo] of [["draw-undo",false],["draw-redo",true]]) {
-  $(id).onclick = () => { if (restoreHistory(drawing, redo)) invalidateDrawing(); };
+  $(id).onclick = () => { if (restoreHistory(drawing, redo)) { invalidateDrawing(); captureDraft(); } };
 }
 $("derive").onclick = () => {
   try {
     previewDrawing();
+    captureDraft();
     feedback("create-status", "Clues are ready. Check uniqueness before saving.");
   } catch (error) { feedback("create-status", error.message, "error"); }
 };
@@ -524,6 +667,7 @@ $("verify").onclick = async () => {
   const valid = () => drawing === current && current.revision === revision;
   try {
     const puzzle = previewDrawing();
+    captureDraft();
     current.busy = true;
     drawControls();
     feedback("create-status", "Checking uniqueness…");
@@ -555,6 +699,7 @@ $("save-custom").onclick = () => {
   }
   state.custom = [...state.custom.filter(item => item.id !== entry.id), entry];
   drawing.id = entry.id;
+  captureDraft();
   if (store()) feedback("create-status", `Saved “${entry.name}” in My puzzles.`, "success");
 };
 
@@ -566,7 +711,7 @@ function metadata(source) {
   }
   return {name:name.trim() || "Imported puzzle", description};
 }
-async function populateEditor(entry, isCurrent) {
+async function populateEditor(entry, isCurrent, autosave = true) {
   const report = await analyze(entry.puzzle);
   if (!isCurrent()) return;
   if (!report.first.length) throw Error(statusText[report.status] ?? report.status);
@@ -574,6 +719,7 @@ async function populateEditor(entry, isCurrent) {
   const derived = previewDrawing();
   if (JSON.stringify(derived) !== JSON.stringify(entry.puzzle)) throw Error("The drawing does not reproduce the imported clues.");
   showDrawingReport(report);
+  if (autosave) captureDraft();
 }
 $("load").onchange = async event => {
   const file = event.target.files[0];
@@ -591,9 +737,12 @@ $("load").onchange = async event => {
   }
 };
 $("generate").onclick = async () => {
-  const size = Number($("size").value), seed = Number($("seed").value);
-  if (!Number.isInteger(size) || size < 5 || size > 15 || !Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
-    feedback("create-status", "Use a size from 5 to 15 and a whole seed from 0 to 4,294,967,295.", "error");
+  const width = Number($("size").value), height = Number($("gen-height").value || width);
+  const seed = Number($("seed").value), density = Number($("density").value);
+  if (![width,height].every(n => Number.isInteger(n) && n >= 5 && n <= 20) ||
+      !Number.isInteger(density) || density < 20 || density > 75 ||
+      !Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
+    feedback("create-status", "Use dimensions 5–20, density 20–75%, and an unsigned 32-bit seed.", "error");
     return;
   }
   const current = drawing, revision = current.revision, epoch = routeVersion;
@@ -602,9 +751,12 @@ $("generate").onclick = async () => {
   drawControls();
   feedback("create-status", "Generating a unique puzzle…");
   try {
-    const result = await compute("generate_puzzle", size, seed, $("level").value);
+    const level = $("level").value;
+    const result = width === height ? await compute("generate_square", width, seed, level, density) :
+      await compute("generate_rectangle", width, height, seed, density, level);
     if (!valid()) return;
-    if (result.error) throw Error("Generation ended: " + result.error);
+    if (result.error) throw Error(result.error === "AttemptLimit" ?
+      "No verified match within the generation budget. Try another seed, density or size." : result.error);
     await populateEditor({name:`Seed ${seed}`, description:"", puzzle:result.puzzle}, valid);
     if (drawing !== current && epoch === routeVersion) feedback("create-status",
       `Unique puzzle generated in ${result.attempts} attempts.`, "success");
@@ -616,12 +768,13 @@ $("generate").onclick = async () => {
 };
 
 function renderRecords() {
-  const records = state.records.slice().reverse().map(record => {
+  const records = state.records.map((record, index) => ({record,index})).reverse().map(({record,index}) => {
     const result = element("article", "", "result");
     const date = new Date(record.completedAt);
     result.append(element("h2", record.name),
       element("p", `${record.width} × ${record.height} · ${date.toLocaleDateString()} · ${record.first ? "First completion" : "Replay"}`),
       element("p", `${formatTime(record.elapsed)} · ${record.errors} errors · ${record.hints} hints · ${record.undos} undos`));
+    result.append(button("View result", () => go("result", index)));
     return result;
   });
   $("results").replaceChildren(...(records.length ? records : [element("p", "No completions yet.")]));
@@ -650,7 +803,7 @@ $("restore").onchange = async event => {
   }
 };
 $("apply-backup").onclick = () => {
-  if (!pendingBackup || !store(pendingBackup)) return;
+  if (!pendingBackup || !store(pendingBackup, true)) return;
   state = pendingBackup;
   pendingBackup = undefined;
   $("apply-backup").hidden = true;
@@ -660,7 +813,7 @@ $("apply-backup").onclick = () => {
 
 function routePage() {
   const [page, id] = location.hash.slice(1).split("/");
-  const next = ["library","play","create","records","settings"].includes(page) ? page : "library";
+  const next = ["library","play","create","records","settings","result"].includes(page) ? page : "library";
   if (route === "play") { pause(); saveProgress(); game = null; }
   route = next;
   const epoch = ++routeVersion;
@@ -674,15 +827,29 @@ function routePage() {
     if (entry) startGame(entry, epoch);
     else go("library");
   } else if (next === "create") {
+    const saved = Object.keys(state.drafts).reverse().find(key =>
+      !entry || state.drafts[key].id === entry.id);
+    if (saved) { restoreDraft(saved); return; }
     setDrawing(5, 5);
+    listDrafts();
     if (entry?.category === "Custom") {
       const current = drawing, revision = current.revision;
       const valid = () => epoch === routeVersion && current === drawing && revision === drawing.revision;
       feedback("create-status", "Loading the saved puzzle…");
-      populateEditor(entry, valid).catch(error => {
+      populateEditor(entry, valid, false).catch(error => {
         if (valid()) feedback("create-status", error.message, "error");
       });
     }
+  } else if (next === "result") {
+    const record = /^[0-9]+$/.test(id ?? "") ? state.records[Number(id)] : null;
+    if (!record) { go("records"); return; }
+    $("result-title").textContent = record.name;
+    $("result-detail").replaceChildren(...Object.entries({
+      Board: record.width + " × " + record.height, Time:formatTime(record.elapsed),
+      Errors:record.errors, Hints:record.hints, Undos:record.undos,
+      Completed:new Date(record.completedAt).toLocaleString(),
+      Attempt:record.first ? "First completion" : "Replay"
+    }).flatMap(([name,value]) => [element("dt",name), element("dd",String(value))]));
   } else if (next === "records") renderRecords();
   else if (next === "library") paintLibrary();
 }
@@ -690,10 +857,10 @@ for (const id of ["search","dimension","category","favorites-only"]) $(id).oninp
 $("sample").onclick = () => go("play", "diamond");
 window.addEventListener("hashchange", routePage);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { pause(); saveProgress(); }
+  if (document.hidden) { pause(); saveProgress(); flushSave(); }
   else resume();
 });
-window.addEventListener("pagehide", () => { pause(); saveProgress(); });
+window.addEventListener("pagehide", () => { pause(); saveProgress(); flushSave(); });
 window.addEventListener("pageshow", resume);
 window.addEventListener("keydown", event => {
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z" ||
@@ -706,6 +873,9 @@ setInterval(syncClock, 250);
 setInterval(() => { if (activeSince !== null) saveProgress(); }, 5000);
 for (const bit of "0001100000011000001111001111111100111100000110000011110000000000") {
   $("hero-art").append(element("span", "", bit === "1" ? "on" : ""));
+}
+for (const [id,board] of [["zoom","board"],["draw-zoom","drawing"]]) {
+  $(id).oninput = () => $(board).style.setProperty("--zoom-cell", $(id).value + "px");
 }
 applyTheme();
 routePage();

@@ -2,11 +2,22 @@
 
 const storageKey = "moonpicross-studio-v1";
 const puzzleLimit = 150, recordLimit = 500, backupLimit = 2 * 1024 * 1024;
+const recoveryKey = storageKey + "-recovery";
+const draftLimit = 32, historyLimit = 24;
+const packMarks = marks => marks.map(mark => mark + 1).join("");
+const unpackMarks = packed => Array.from(packed, digit => Number(digit) - 1);
+const packHistory = model => ({undo:model.undo.map(packMarks), redo:model.redo.map(packMarks)});
+const unpackHistory = model => ({undo:model.undo.map(unpackMarks), redo:model.redo.map(unpackMarks)});
 const maxTime = 365 * 24 * 60 * 60 * 1000;
-const freshState = () => ({version: 1, settings: {theme:"light"}, custom: [], progress: {},
+const freshState = () => ({version: 2, drafts: {}, settings: {theme:"light"}, custom: [], progress: {},
   favorites: [], recent: [], records: [], completed: []});
 
 function verifyState(data, builtins, validate) {
+  if (data?.version === 1 && data.progress && typeof data.progress === "object" && !Array.isArray(data.progress)) {
+    data = {...data, version:2, drafts:{},
+      progress:Object.fromEntries(Object.entries(data.progress ?? {}).map(
+        ([id, item]) => [id, {...item, undo:[], redo:[]}]))};
+  }
   function require(ok) {
     if (!ok) throw Error("Invalid Studio backup or saved data.");
   }
@@ -15,7 +26,7 @@ function verifyState(data, builtins, validate) {
   const int = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
   const tally = v => object(v) && int(v.elapsed, maxTime) &&
     ["errors", "hints", "undos"].every(k => int(v[k], 1000000));
-  require(object(data) && data.version === 1 && object(data.settings) &&
+  require(object(data) && data.version === 2 && object(data.settings) &&
     ["light","dark"].includes(data.settings.theme));
   require(Array.isArray(data.custom) && data.custom.length <= puzzleLimit);
   const puzzles = new Map(builtins.map(entry => [entry.id, entry.puzzle]));
@@ -33,12 +44,32 @@ function verifyState(data, builtins, validate) {
     return [...entries];
   };
   require(object(data.progress) && Array.isArray(data.records) && data.records.length <= recordLimit);
+  function history(model, length) {
+    return Object.fromEntries(["undo", "redo"].map(key => {
+      require(Array.isArray(model[key]) && model[key].length <= historyLimit &&
+        model[key].every(frame => text(frame, length, length) && /^[012]+$/.test(frame)));
+      return [key, [...model[key]]];
+    }));
+  }
+  require(object(data.drafts) && Object.keys(data.drafts).length <= draftLimit);
+  const drafts = Object.fromEntries(Object.entries(data.drafts).map(([key, draft]) => {
+    require(/^[a-f0-9-]{36}$/.test(key) && object(draft) &&
+      (draft.id === undefined || custom.some(entry => entry.id === draft.id)) &&
+      text(draft.name, 0, 80) && text(draft.description, 0, 500) &&
+      int(draft.width, 30) && draft.width > 0 && int(draft.height, 30) && draft.height > 0 &&
+      typeof draft.preview === "boolean");
+    const length = draft.width * draft.height;
+    require(text(draft.marks, length, length) && /^[012]+$/.test(draft.marks));
+    return [key, {id:draft.id || undefined, name:draft.name, description:draft.description,
+      width:draft.width, height:draft.height, marks:draft.marks, preview:draft.preview,
+      ...history(draft, length)}];
+  }));
   const progress = Object.fromEntries(Object.entries(data.progress).map(([id, draft]) => {
     const puzzle = puzzles.get(id);
     require(puzzle && tally(draft) && Array.isArray(draft.marks) &&
       draft.marks.length === puzzle.cols.length * puzzle.rows.length &&
       draft.marks.every(mark => [-1, 0, 1].includes(mark)));
-    return [id, {marks:draft.marks, elapsed:draft.elapsed, errors:draft.errors, hints:draft.hints, undos:draft.undos}];
+    return [id, {marks:draft.marks, elapsed:draft.elapsed, errors:draft.errors, hints:draft.hints, undos:draft.undos, ...history(draft, draft.marks.length)}];
   }));
   const completed = new Set();
   const records = data.records.map(record => {
@@ -51,6 +82,6 @@ function verifyState(data, builtins, validate) {
       completedAt:record.completedAt, first:record.first, elapsed:record.elapsed,
       errors:record.errors, hints:record.hints, undos:record.undos};
   });
-  return {version:1, settings:{theme:data.settings.theme}, custom, progress,
+  return {version:2, drafts, settings:{theme:data.settings.theme}, custom, progress,
     favorites:ids(data.favorites), recent:ids(data.recent), completed:ids(data.completed), records};
 }
