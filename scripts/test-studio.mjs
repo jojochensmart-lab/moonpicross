@@ -21,8 +21,8 @@ const catalog = await readFile(new URL("../studio/catalog.js", import.meta.url),
 const puzzles = runInNewContext(catalog + "\nbuiltInCatalog(engine)", {
   engine: (fn, ...args) => JSON.parse(globalThis[fn](...args))
 });
-assert.equal(puzzles.length,20);
-assert.equal(new Set(puzzles.map(entry => JSON.stringify(entry.puzzle))).size,20);
+assert.equal(puzzles.length,40);
+assert.equal(new Set(puzzles.map(entry => JSON.stringify(entry.puzzle))).size,40);
 for (const entry of puzzles) {
   const actual = JSON.parse(globalThis.analyze_puzzle(JSON.stringify(entry.puzzle), false));
   assert.equal(actual.status, "Unique", entry.name);
@@ -39,4 +39,29 @@ assert.equal(globalThis.generate_square(5,7,"Easy",45), originalSeed);
 const large = JSON.parse(globalThis.generate_square(20,175,"",45));
 assert.ok(!large.error, large.error);
 assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify(large.puzzle),false)).status,"Unique");
-console.log("Studio catalog and rectangular bridge: twenty unique puzzles, shape and solve status checks passed");
+const app = await readFile(new URL("../studio/app.js", import.meta.url), "utf8");
+const generate = runInNewContext(app.slice(app.indexOf("function generateRectangle"), app.indexOf("let worker;")) +
+  "\ngenerateRectangle", {self:globalThis});
+const survey = {};
+for (const [width,height] of [[5,7],[10,12],[20,20]]) {
+  for (const symmetric of [false,true]) {
+    let accepted = 0, deviation = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const sample = generate(width,height,seed,45,"",symmetric);
+      if (sample.error) { assert.match(sample.error,/24 attempts/); continue; }
+      const result = JSON.parse(globalThis.analyze_puzzle(JSON.stringify(sample.puzzle), false));
+      assert.equal(result.status,"Unique");
+      assert.ok(sample.attempts <= 24);
+      if (symmetric) {
+        result.first.forEach((cell,i) => assert.equal(cell,
+          result.first[Math.floor(i/width)*width + width-1-(i%width)]));
+      }
+      accepted++;
+      deviation += Math.abs(100 * result.first.reduce((a,b) => a+b,0)/(width*height)-45);
+    }
+    survey[width+"x"+height+(symmetric ? "-mirror" : "-plain-sampler")] =
+      {accepted, samples:6, meanDeviation:accepted ? +(deviation/accepted).toFixed(1) : null};
+  }
+}
+assert.deepEqual(generate(5,7,7,45,"",true), generate(5,7,7,45,"",true));
+console.log("Studio catalog: 40 distinct unique puzzles. Generation survey:", JSON.stringify(survey));

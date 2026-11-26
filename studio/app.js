@@ -79,24 +79,34 @@ try {
 }
 
 // Propose deterministic rectangular patterns and let MoonBit verify each candidate.
-function generateRectangle(width, height, seed, density, level) {
+function generateRectangle(width, height, seed, density, level, symmetric = false) {
   let random = seed || 1;
-  let budgetHits = 0;
+  let budgetHits = 0, best, distance = Infinity;
   for (let attempt = 1; attempt <= 24; attempt++) {
-    const bits = Array.from({length:width * height}, () => {
+    const samples = symmetric ? Math.ceil(width / 2) : width;
+    const sample = Array.from({length:samples * height}, () => {
       random ^= random << 13;
       random ^= random >>> 17;
       random ^= random << 5;
       return (random >>> 0) % 100 < density ? "1" : "0";
+    });
+    const bits = Array.from({length:width * height}, (_,i) => {
+      const x = i % width;
+      return sample[Math.floor(i / width) * samples + (symmetric ? Math.min(x,width-1-x) : x)];
     }).join("");
     const raw = self.derive_grid(width, height, bits);
     const report = JSON.parse(self.analyze_puzzle(raw, false));
     if (report.status === "Budget") budgetHits++;
     if (report.status === "Unique" && (!level || report.difficulty.level === level)) {
-      return {puzzle:report.puzzle, attempts:attempt};
+      const actual = report.first.reduce((sum, cell) => sum + cell, 0) * 100 / bits.length;
+      const gap = Math.abs(actual - density);
+      if (!symmetric || gap <= 3) return {puzzle:report.puzzle, attempts:attempt};
+      if (gap < distance) { best = report.puzzle; distance = gap; }
     }
   }
-  return {error: "No verified match in 24 attempts (" + budgetHits + " solver budget limits)."};
+  if (best) return {puzzle:best, attempts:24, closest:true};
+  return {error: "No verified match in 24 attempts (" + budgetHits +
+    " solver budget limits). Try Any complexity, a different seed, or a smaller board."};
 }
 
 let worker;
@@ -228,6 +238,7 @@ function paintLibrary() {
           state.custom = state.custom.filter(puzzle => puzzle.id !== entry.id);
           for (const key of ["favorites", "recent", "completed"]) state[key] = state[key].filter(id => id !== entry.id);
           delete state.progress[entry.id];
+          delete state.best[entry.id];
           for (const draft of Object.values(state.drafts)) {
             if (draft.id === entry.id) draft.id = undefined;
           }
@@ -371,18 +382,18 @@ function pause() {
   activeSince = null;
 }
 function resume() {
-  if (game && !game.done && !game.preview && !document.hidden && route === "play" && activeSince === null) {
+  if (game && !game.done && !game.paused && !game.preview && !document.hidden && route === "play" && activeSince === null) {
     activeSince = performance.now();
   }
 }
 function saveProgress() {
   if (!game || game.done) return;
   const {entry, marks, errors, hints, undos} = game;
-  state.progress[entry.id] = {marks, errors, hints, undos, elapsed:Math.round(elapsed()), ...packHistory(game)};
+  state.progress[entry.id] = {marks, errors, hints, undos, elapsed:Math.round(elapsed()), paused:game.paused, ...packHistory(game)};
   queueSave();
 }
 function newProgress(length) {
-  return {marks:Array(length).fill(-1), elapsed:0, errors:0, hints:0, undos:0};
+  return {paused:false, marks:Array(length).fill(-1), elapsed:0, errors:0, hints:0, undos:0};
 }
 function resetGame(entry, solution, saved) {
   game = {entry, solution, ...(saved ?? newProgress(solution.length)),
@@ -394,18 +405,30 @@ function resetGame(entry, solution, saved) {
   renderGame();
   completeGame();
 }
+function scoreSummary(score) {
+  return formatTime(score.elapsed) + " · " + score.errors + " errors · " + score.hints + " hints · " + score.undos + " undos";
+}
 function renderGame() {
+  $("finish-summary").hidden = !game.done;
+  $("best-score").textContent = state.best[game.entry.id] ?
+    "Best time: " + scoreSummary(state.best[game.entry.id]) : "No personal best yet.";
   $("open-result").hidden = !game.done;
   const {entry,marks,solution,flag,hinted,reveal,preview,done,undo,redo,errors,hints,undos} = game;
-  paintGrid(gameGrid, preview ?? marks, solution, flag, hinted, reveal);
+  const paused = game.paused;
+  $("pause-game").textContent = paused ? "Continue" : "Pause";
+  $("pause-game").disabled = done || Boolean(preview);
+  $("paused-cover").hidden = !paused;
+  $("board-shell").hidden = paused;
+  paintGrid(gameGrid, preview ?? marks, solution, state.settings.errors ? flag : -1, hinted, reveal);
   $("fill-mode").setAttribute("aria-pressed", String(tool === 1));
   $("cross-mode").setAttribute("aria-pressed", String(tool === 0));
-  $("undo").disabled = done || Boolean(preview) || !undo.length;
-  $("redo").disabled = done || Boolean(preview) || !redo.length;
-  $("hint").disabled = $("check").disabled = done || Boolean(preview);
+  $("undo").disabled = done || paused || Boolean(preview) || !undo.length;
+  $("redo").disabled = done || paused || Boolean(preview) || !redo.length;
+  $("hint").disabled = $("check").disabled = done || paused || Boolean(preview);
   $("reset").disabled = $("solve").disabled = $("save").disabled = false;
+  $("solve").disabled = paused;
   $("solve").textContent = preview ? "Return to game" : "Analyze and preview solution";
-  $("game-tallies").replaceChildren(...Object.entries({Errors:errors,Hints:hints,Undos:undos}).flatMap(
+  $("game-tallies").replaceChildren(...Object.entries({Errors:state.settings.errors || done ? errors : "Hidden",Hints:hints,Undos:undos}).flatMap(
     ([name, count]) => [element("dt", name), element("dd", String(count))]));
   $("game-info").textContent = stats(entry.puzzle);
   syncClock();
@@ -420,6 +443,10 @@ function completeGame() {
   if (first) state.completed.push(entry.id);
   state.records.push({id:entry.id, name:entry.name, width:entry.puzzle.cols.length, height:entry.puzzle.rows.length,
     elapsed, errors, hints, undos, first, completedAt:Date.now()});
+  const score = {elapsed,errors,hints,undos};
+  const personalBest = isBetterScore(score,state.best[entry.id]);
+  if (personalBest) state.best[entry.id] = score;
+  $("finish-summary").textContent = scoreSummary(score) + (personalBest ? " · Personal best" : "");
   if (state.records.length > recordLimit) state.records.shift();
   store();
   renderGame();
@@ -428,7 +455,7 @@ function completeGame() {
   return true;
 }
 function makeMove(index, value, hint = false) {
-  if (!game || game.done || game.preview || game.marks[index] === value) return;
+  if (!game || game.done || game.paused || game.preview || game.marks[index] === value) return;
   remember(game.undo, game.marks);
   game.redo = [];
   game.marks = game.marks.slice();
@@ -439,16 +466,18 @@ function makeMove(index, value, hint = false) {
   if (hint) { game.hints++; game.hinted = index; }
   renderGame();
   if (completeGame()) return;
-  feedback("status", wrong ? "That mark conflicts with the solution." : hint ? "One cell revealed." : "", wrong ? "error" : "");
+  feedback("status", wrong && state.settings.errors ? "That mark conflicts with the solution." : hint ? "One cell revealed. The highlighted cell now matches the solution." : "", wrong && state.settings.errors ? "error" : "");
   saveProgress();
 }
 function playMark(index, force) {
-  if (!game || game.done || game.preview) return;
+  if (!game || game.done || game.paused || game.preview) return;
   const mark = force ?? tool;
   makeMove(index, game.marks[index] === mark ? -1 : mark);
 }
 async function startGame(entry, epoch) {
   $("board").replaceChildren();
+  for (const id of ["pause-game","finish-summary","paused-cover","open-result"]) $(id).hidden = true;
+  $("board-shell").hidden = false;
   $("game-title").textContent = entry.name;
   $("game-info").textContent = stats(entry.puzzle);
   $("game-tallies").replaceChildren();
@@ -463,6 +492,7 @@ async function startGame(entry, epoch) {
     if (report.status !== "Unique") throw Error(statusText[report.status] ?? report.status);
     feedback("status", "");
     state.recent = [entry.id, ...state.recent.filter(id => id !== entry.id)];
+    $("pause-game").hidden = false;
     resetGame(entry, report.first, state.progress[entry.id]);
     $("metrics").textContent = stats(entry.puzzle, report);
     saveProgress();
@@ -471,18 +501,29 @@ async function startGame(entry, epoch) {
   }
 }
 function gameHistory(redo) {
-  if (!game || game.done || game.preview || !restoreHistory(game, redo)) return;
+  if (!game || game.done || game.paused || game.preview || !restoreHistory(game, redo)) return;
   if (!redo) game.undos++;
   game.flag = game.hinted = -1;
   renderGame();
   feedback("status", redo ? "Move redone." : "Move undone.");
   if (!completeGame()) saveProgress();
 }
+$("pause-game").onclick = () => {
+  if (!game || game.done || game.preview) return;
+  if (!game.paused) pause();
+  game.paused = !game.paused;
+  resume();
+  saveProgress();
+  flushSave();
+  renderGame();
+  feedback("status", game.paused ? "Timer stopped." : "Game resumed.");
+};
 $("undo").onclick = () => gameHistory(false);
 $("redo").onclick = () => gameHistory(true);
 $("hint").onclick = () => {
   if (!game) return;
-  const index = game.marks.findIndex((value, i) => value !== game.solution[i]);
+  let index = game.marks.findIndex((value, i) => value !== -1 && value !== game.solution[i]);
+  if (index < 0) index = game.marks.indexOf(-1);
   if (index >= 0) {
     makeMove(index, game.solution[index], true);
     gameGrid.focus(index);
@@ -696,6 +737,7 @@ $("save-custom").onclick = () => {
   if (old && JSON.stringify(old.puzzle) !== JSON.stringify(entry.puzzle)) {
     if (state.progress[entry.id] && !confirm("Changing the clues clears saved progress for this puzzle. Continue?")) return;
     delete state.progress[entry.id];
+    delete state.best[entry.id];
   }
   state.custom = [...state.custom.filter(item => item.id !== entry.id), entry];
   drawing.id = entry.id;
@@ -752,14 +794,17 @@ $("generate").onclick = async () => {
   feedback("create-status", "Generating a unique puzzle…");
   try {
     const level = $("level").value;
-    const result = width === height ? await compute("generate_square", width, seed, level, density) :
-      await compute("generate_rectangle", width, height, seed, density, level);
+    const symmetric = $("symmetry").checked;
+    const result = width === height && !symmetric ? await compute("generate_square", width, seed, level, density) :
+      await compute("generate_rectangle", width, height, seed, density, level, symmetric);
     if (!valid()) return;
     if (result.error) throw Error(result.error === "AttemptLimit" ?
       "No verified match within the generation budget. Try another seed, density or size." : result.error);
     await populateEditor({name:`Seed ${seed}`, description:"", puzzle:result.puzzle}, valid);
     if (drawing !== current && epoch === routeVersion) feedback("create-status",
-      `Unique puzzle generated in ${result.attempts} attempts.`, "success");
+      `Unique puzzle generated in ${result.attempts} attempts. Fill: ${Math.round(
+        100 * result.puzzle.rows.flat().reduce((sum,v) => sum+v,0) / (width*height))}% (target ${density}%).` +
+      (result.closest ? " Closest verified match within the attempt limit." : ""), "success");
   } catch (error) {
     if (valid()) feedback("create-status", error.message, "error");
   } finally {
@@ -782,6 +827,11 @@ function renderRecords() {
 function applyTheme() {
   document.documentElement.dataset.theme = state.settings.theme;
   $("theme").value = state.settings.theme;
+  $("error-feedback").checked = state.settings.errors;
+  for (const [id, board] of zoomControls) {
+    $(id).value = state.settings[id] ?? 30;
+    $(board).style.setProperty("--zoom-cell", state.settings[id] ? state.settings[id] + "px" : "");
+  }
 }
 $("theme").onchange = () => { state.settings.theme = $("theme").value; store(); applyTheme(); };
 $("backup").onclick = () => download("moonpicross-backup.json", state);
@@ -811,10 +861,25 @@ $("apply-backup").onclick = () => {
   feedback("notice", "Backup restored.", "success");
 };
 
+const zoomControls = [["zoom","board"],["draw-zoom","drawing"]];
+$("error-feedback").onchange = () => {
+  state.settings.errors = $("error-feedback").checked;
+  store();
+};
 function routePage() {
   const [page, id] = location.hash.slice(1).split("/");
   const next = ["library","play","create","records","settings","result"].includes(page) ? page : "library";
-  if (route === "play") { pause(); saveProgress(); game = null; }
+  if (route === "play") {
+    if (game && !game.done && game.marks.some(mark => mark !== -1) &&
+        !confirm("Leave this game? Your progress will stay saved.")) {
+      history.replaceState(null, "", "#play/" + game.entry.id);
+      return;
+    }
+    pause();
+    saveProgress();
+    flushSave();
+    game = null;
+  }
   route = next;
   const epoch = ++routeVersion;
   document.querySelectorAll("[data-page]").forEach(section => { section.hidden = section.id !== next + "-page"; });
@@ -844,6 +909,15 @@ function routePage() {
     const record = /^[0-9]+$/.test(id ?? "") ? state.records[Number(id)] : null;
     if (!record) { go("records"); return; }
     $("result-title").textContent = record.name;
+    const available = allPuzzles().some(entry => entry.id === record.id);
+    $("replay").hidden = !available;
+    $("replay").onclick = () => {
+      if (state.progress[record.id] && !confirm("Replace the active game with a new attempt?")) return;
+      delete state.progress[record.id];
+      store();
+      go("play", record.id);
+    };
+    $("result-best").textContent = state.best[record.id] ? "Best time: " + scoreSummary(state.best[record.id]) : "";
     $("result-detail").replaceChildren(...Object.entries({
       Board: record.width + " × " + record.height, Time:formatTime(record.elapsed),
       Errors:record.errors, Hints:record.hints, Undos:record.undos,
@@ -874,8 +948,12 @@ setInterval(() => { if (activeSince !== null) saveProgress(); }, 5000);
 for (const bit of "0001100000011000001111001111111100111100000110000011110000000000") {
   $("hero-art").append(element("span", "", bit === "1" ? "on" : ""));
 }
-for (const [id,board] of [["zoom","board"],["draw-zoom","drawing"]]) {
-  $(id).oninput = () => $(board).style.setProperty("--zoom-cell", $(id).value + "px");
+for (const [id,board] of zoomControls) {
+  $(id).oninput = () => {
+    state.settings[id] = Number($(id).value);
+    $(board).style.setProperty("--zoom-cell", $(id).value + "px");
+    queueSave();
+  };
 }
 applyTheme();
 routePage();

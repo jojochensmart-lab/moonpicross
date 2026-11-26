@@ -9,9 +9,14 @@ const unpackMarks = packed => Array.from(packed, digit => Number(digit) - 1);
 const packHistory = model => ({undo:model.undo.map(packMarks), redo:model.redo.map(packMarks)});
 const unpackHistory = model => ({undo:model.undo.map(unpackMarks), redo:model.redo.map(unpackMarks)});
 const maxTime = 365 * 24 * 60 * 60 * 1000;
-const freshState = () => ({version: 2, drafts: {}, settings: {theme:"light"}, custom: [], progress: {},
+const freshState = () => ({version: 2, drafts: {}, settings: {theme:"light", errors:true}, best:{}, custom: [], progress: {},
   favorites: [], recent: [], records: [], completed: []});
 
+function isBetterScore(candidate, best) {
+  return !best || candidate.elapsed < best.elapsed ||
+    (candidate.elapsed === best.elapsed && (candidate.errors < best.errors ||
+      (candidate.errors === best.errors && candidate.hints < best.hints)));
+}
 function verifyState(data, builtins, validate) {
   if (data?.version === 1 && data.progress && typeof data.progress === "object" && !Array.isArray(data.progress)) {
     data = {...data, version:2, drafts:{},
@@ -66,10 +71,10 @@ function verifyState(data, builtins, validate) {
   }));
   const progress = Object.fromEntries(Object.entries(data.progress).map(([id, draft]) => {
     const puzzle = puzzles.get(id);
-    require(puzzle && tally(draft) && Array.isArray(draft.marks) &&
+    require(puzzle && tally(draft) && (draft.paused === undefined || typeof draft.paused === "boolean") && Array.isArray(draft.marks) &&
       draft.marks.length === puzzle.cols.length * puzzle.rows.length &&
       draft.marks.every(mark => [-1, 0, 1].includes(mark)));
-    return [id, {marks:draft.marks, elapsed:draft.elapsed, errors:draft.errors, hints:draft.hints, undos:draft.undos, ...history(draft, draft.marks.length)}];
+    return [id, {marks:draft.marks, elapsed:draft.elapsed, paused:draft.paused === true, errors:draft.errors, hints:draft.hints, undos:draft.undos, ...history(draft, draft.marks.length)}];
   }));
   const completed = new Set();
   const records = data.records.map(record => {
@@ -82,6 +87,24 @@ function verifyState(data, builtins, validate) {
       completedAt:record.completedAt, first:record.first, elapsed:record.elapsed,
       errors:record.errors, hints:record.hints, undos:record.undos};
   });
-  return {version:2, drafts, settings:{theme:data.settings.theme}, custom, progress,
+  const settings = {...data.settings};
+  require(settings.errors === undefined || typeof settings.errors === "boolean");
+  for (const key of ["zoom","draw-zoom"]) {
+    require(settings[key] === undefined || (int(settings[key], 44) && settings[key] >= 18));
+  }
+  const best = Object.create(null);
+  if (data.best !== undefined) {
+    require(object(data.best));
+    for (const [id, score] of Object.entries(data.best)) {
+      require(puzzles.has(id) && tally(score));
+      best[id] = {elapsed:score.elapsed, errors:score.errors, hints:score.hints, undos:score.undos};
+    }
+  } else {
+    for (const score of records) {
+      if (puzzles.has(score.id) && isBetterScore(score,best[score.id])) best[score.id] = score;
+    }
+  }
+  return {version:2, drafts, settings:{theme:settings.theme, errors:settings.errors ?? true,
+    zoom:settings.zoom, "draw-zoom":settings["draw-zoom"]}, best, custom, progress,
     favorites:ids(data.favorites), recent:ids(data.recent), completed:ids(data.completed), records};
 }

@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="moonpicross-studio-version" content="0.3.2">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>MoonPicross Studio</title>
   <link rel="stylesheet" href="styles.css">
@@ -37,7 +38,7 @@
         <label for="dimension">Size</label>
         <select id="dimension"><option value="">All sizes</option><option>5 × 5</option><option>10 × 10</option><option>15 × 15</option><option>20 × 20</option><option value="other">Other sizes</option></select>
         <label for="category">Category</label>
-        <select id="category"><option value="">All categories</option><option>Shapes</option><option>Symbols</option><option>Nature</option><option>Objects</option><option>Custom</option></select>
+        <select id="category"><option value="">All categories</option><option>Shapes</option><option>Symbols</option><option>Animals</option><option>Plants</option><option>Landscapes</option><option>Objects</option><option>Custom</option></select>
         <label class="check"><input type="checkbox" id="favorites-only"> Favorites</label>
       </div>
     </div>
@@ -58,18 +59,22 @@
         <div class="toolbar" aria-label="Board controls">
           <button id="fill-mode" aria-pressed="true">■ Fill</button>
           <button id="cross-mode" aria-pressed="false">× Mark empty</button>
-          <button id="reset">Restart</button>
+          <button id="pause-game">Pause</button><button id="reset">Restart</button>
           <button id="undo">Undo</button><button id="redo">Redo</button>
           <button id="hint">Hint</button><button id="check">Check marks</button>
         </div>
         <label for="zoom">Cell size</label> <input id="zoom" type="range" min="18" max="44" value="30">
+        <p id="paused-cover" hidden>Game paused. Select Continue to show the board and resume the timer.</p>
         <div id="board-shell"><div id="board" aria-label="Nonogram board"></div></div>
         <p id="status" class="status" role="status"></p>
+        <p id="finish-summary" hidden></p>
         <button id="open-result" hidden>View result</button>
         <p id="controls" class="muted">Arrow keys move. Space marks with the selected tool. X, right-click or touch and hold marks an empty cell. Ctrl/⌘+Z undoes and Ctrl/⌘+Shift+Z redoes.</p>
       </div>
       <aside class="surface side-panel">
         <h2>This game</h2><dl id="game-tallies"></dl>
+        <p id="best-score" class="muted"></p>
+        <p class="muted">A hint corrects one conflicting mark or reveals one unmarked cell.</p>
         <button id="solve">Analyze and preview solution</button>
         <button id="save">Export puzzle</button>
         <p id="metrics" class="muted"></p>
@@ -113,6 +118,7 @@
           <label for="seed">Seed</label><input id="seed" type="number" min="0" max="4294967295" value="7">
           <label for="level">Search complexity</label>
           <select id="level"><option value="">Any</option><option>Easy</option><option>Normal</option><option>Hard</option><option>Expert</option></select>
+          <label class="check"><input id="symmetry" type="checkbox"> Mirror left and right</label>
           <button id="generate">Generate</button>
         </details>
       </aside>
@@ -123,7 +129,8 @@
     <a href="#records">← Play records</a>
     <h1 id="result-title"></h1>
     <div class="surface"><h2>Completed puzzle</h2><dl id="result-detail"></dl></div>
-    <p><a href="#library">Choose another puzzle</a></p>
+    <p id="result-best"></p>
+    <button id="replay">Play again</button> <a href="#library">Choose another puzzle</a>
   </section>
 
   <section id="records-page" data-page hidden>
@@ -142,6 +149,11 @@
         <button id="backup">Download backup</button>
         <label class="file button">Restore backup <input id="restore" type="file" accept=".json,application/json"></label>
         <button id="apply-backup" hidden>Replace local data with this backup</button>
+      </section>
+      <section class="surface">
+        <h2>Play preferences</h2>
+        <label class="check"><input type="checkbox" id="error-feedback" checked> Show errors while playing</label>
+        <p>Errors still count toward your result when feedback is hidden.</p>
       </section>
       <section class="surface help">
         <h2>How to play</h2>

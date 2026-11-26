@@ -102,14 +102,14 @@ try {
   async function click(selector) {
     assert.equal(await evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node || node.disabled) return false; node.click(); return true; })()`), true, selector);
   }
-  async function confirmClick(selector, dialogs = 1) {
+  async function confirmClick(selector, dialogs = 1, accept = true) {
     let dialog = new Promise(done => events.set("Page.javascriptDialogOpening", done));
     const action = click(selector);
     for (let i = 0; i < dialogs; i++) {
       const opened = await Promise.race([dialog, delay(5000, null, {ref:false})]);
       assert.equal(opened?.type, "confirm", selector);
       if (i + 1 < dialogs) dialog = new Promise(done => events.set("Page.javascriptDialogOpening", done));
-      await send("Page.handleJavaScriptDialog", {accept:true});
+      await send("Page.handleJavaScriptDialog", {accept});
     }
     await action;
   }
@@ -136,7 +136,7 @@ try {
   const mark = index => click(`#board button.cell[data-probe-index="${index}"]`);
   const indexBoard = () => evaluate("document.querySelectorAll('#board button.cell').forEach((node,i)=>node.dataset.probeIndex=i)");
   await waitFor(() => evaluate('document.readyState === "complete" && !!document.querySelector("#builtins .card")'));
-  await count("#builtins .card", 20);
+  await count("#builtins .card", 40);
   const homeShot = await send("Page.captureScreenshot");
   await writeFile(join(folder, "library.png"), Buffer.from(homeShot.data, "base64"));
   await click('[data-id="diamond"] .card-head button');
@@ -150,7 +150,7 @@ try {
   await fill("search", "");
   await fill("dimension", "20 × 20");
   await evaluate('document.querySelector("#dimension").dispatchEvent(new Event("input"))');
-  await count("#builtins .card", 5);
+  await count("#builtins .card", 15);
   await has("#builtins", "Hourglass");
   await fill("dimension", "");
   await evaluate('document.querySelector("#dimension").dispatchEvent(new Event("input"))');
@@ -162,6 +162,18 @@ try {
   assert.notEqual(await evaluate("document.querySelector('#status').classList.contains('success')"), true,
     "filling all cells incorrectly must not win");
   await has("#status", "conflicts");
+  await confirmClick("#play-page .back", 1, false);
+  await waitFor(() => evaluate('location.hash === "#play/diamond"'), "cancel game exit");
+  await click("#pause-game");
+  await has("#paused-cover", "Game paused");
+  const pausedElapsed = await evaluate("elapsed()");
+  await delay(1050);
+  assert.equal(await evaluate("elapsed()"), pausedElapsed);
+  await send("Page.reload");
+  await has("#pause-game", "Continue");
+  assert.equal(await evaluate('document.querySelector("#board-shell").hidden'), true);
+  assert.equal(await evaluate("elapsed()"), pausedElapsed);
+  await click("#pause-game");
   await click("#undo");
   await click("#redo");
   await click("#hint");
@@ -182,8 +194,24 @@ try {
   await click("#cross-mode");
   for (const i of [1,3,4,5,9,15,19,20,21,23,24]) await mark(i);
   await has("#status", "Puzzle completed");
+  await has("#finish-summary", "Personal best");
   await click("#open-result");
   await has("#result-detail", "First completion");
+  await has("#result-best", "Best time:");
+  await click("#replay");
+  await count("#board .cell",25);
+  await count("#board .cell.black",0);
+  await go("settings");
+  await waitFor(() => evaluate('!document.querySelector("#settings-page").hidden'));
+  await click("#error-feedback");
+  await go("play/diamond");
+  await count("#board .cell",25);
+  await click("#fill-mode");
+  await click("#board .cell");
+  assert.equal(await evaluate("game.errors"),1);
+  await count("#board .cell.wrong",0);
+  await confirmClick("#play-page .back");
+  await has("#recent","Little Diamond");
   await go("records");
   await has("#results", "First completion");
   await has("#results", "12 errors · 1 hints · 1 undos");
@@ -263,6 +291,7 @@ try {
   await has("#create-status", "Search budget reached");
   assert.equal(await evaluate('document.querySelector("#save-custom").disabled'), true);
   await fill("gen-height", "7");
+  await click("#symmetry");
   await click("#generate");
   await has("#create-status", "Unique puzzle generated");
   await count("#drawing .cell", 35);
@@ -270,6 +299,8 @@ try {
   await click("#generate");
   await has("#create-status", "Unique puzzle generated");
   assert.equal(await evaluate("JSON.stringify(drawing.puzzle)"), rectangle);
+  await has("#create-status", "target 45%");
+  assert.equal(await evaluate('Array.from({length:7}, (_,i) => drawing.marks.slice(i*5,i*5+5)).every(row => row.join("") === row.slice().reverse().join(""))'),true);
 
   await go("settings");
   await fill("theme", "dark");
@@ -356,6 +387,7 @@ try {
   await send("Page.reload");
   await count("#board .cell", 400);
   await count("#board .cell.white", 1);
+  assert.equal(await evaluate('document.querySelector("#zoom").value'),"38");
   await confirmClick("#reset");
   await has("#status", "Game restarted");
   await count("#board .cell.white", 0);
