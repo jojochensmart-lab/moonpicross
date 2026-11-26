@@ -120,3 +120,26 @@ dd { margin: 0; font-variant-numeric: tabular-nums }
 #board-shell .clue.active-line { background: var(--tint) }
 #board .cell, #drawing .cell { touch-action: pan-x pan-y; user-select: none; -webkit-touch-callout: none }
 #result-page dl { max-width: 30rem }
+
+.image-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; align-items:start }
+.photo-controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr)); gap:.6rem; margin-block:.8rem }
+.photo-controls label { display:grid; gap:.25rem; font-size:.9rem }
+.photo-controls label:has(input[type=checkbox]) { display:flex; align-items:center }
+#photo-preview { display:block; max-width:100%; height:auto; image-rendering:pixelated; border:1px solid var(--line) }
+.photo-board-shell { overflow:auto; max-height:65dvh; overscroll-behavior:contain }
+#photo-board { display:grid; width:max-content; padding:.2rem; gap:2px; --cell:clamp(1.45rem,4vw,2rem) }
+#photo-board .photo-edge { box-shadow:inset 0 0 0 2px var(--focus) }
+.chapter { margin-block:1rem }
+.chapter-banner { background:var(--tint); border-left:.35rem solid var(--chapter,var(--accent)); padding:1rem; border-radius:.55rem; margin-bottom:.8rem }
+.chapter-banner[data-theme=Animals] { --chapter:#ad7152 }
+.chapter-banner[data-theme=Plants] { --chapter:#718f57 }
+.chapter-banner[data-theme=Objects] { --chapter:#a97f36 }
+.chapter-banner[data-theme=Landscapes] { --chapter:#618eac }
+.chapter-banner[data-theme=Shapes] { --chapter:#9382ba }
+.chapter-icon { float:right; font-size:2.25rem }
+.level-map { list-style:none; padding:0; display:grid; gap:.65rem; grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr)) }
+.level-card { border:1px solid var(--line); border-radius:.65rem; padding:.65rem }
+.level-icon { color:var(--accent); font-weight:700 }
+.badge[data-earned=true] { border-color:var(--accent) }
+@media (max-width:800px) { .image-layout { grid-template-columns:minmax(0,1fr) } }
+.level-thumbnail { width:2.75rem; height:2.75rem; image-rendering:pixelated; background:var(--tint); border-radius:.3rem; float:right }

@@ -20,7 +20,7 @@ const statusText = {
 };
 let state = freshState(), route = "", routeVersion = 0, pendingBackup;
 let game, drawing, gameGrid, drawGrid, activeSince = null, tool = 1;
-let backupRequest = 0;
+let backupRequest = 0, campaignRun = false;
 
 function feedback(id, text, kind = "") {
   const node = $(id);
@@ -190,7 +190,9 @@ function download(name, data) {
 function exportPuzzle(entry) {
   const slug = entry.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   download((slug || "moonpicross") + ".json", {
-    ...entry.puzzle, name:entry.name, description:entry.description
+    ...entry.puzzle, name:entry.name, description:entry.description,
+    ...(entry.category && entry.category !== "Custom" ? {category:entry.category} : {}),
+    ...(entry.difficulty ? {difficulty:entry.difficulty} : {})
   });
 }
 async function readFile(file, limit) {
@@ -199,7 +201,7 @@ async function readFile(file, limit) {
   catch { throw Error("File is not valid UTF-8."); }
 }
 
-function allPuzzles() { return [...builtins, ...state.custom.map(entry => ({...entry, category:"Custom", icon:"✎"}))]; }
+function allPuzzles() { return [...builtins, ...state.custom.map(entry => ({...entry, category:entry.category ?? "Custom", icon:"✎", custom:true}))]; }
 function go(page, id) { location.hash = id !== undefined ? page + "/" + id : page; }
 function paintLibrary() {
   const query = $("search").value.trim().toLowerCase(), size = $("dimension").value, category = $("category").value;
@@ -211,7 +213,7 @@ function paintLibrary() {
     const dim = dimensions(entry.puzzle);
     const favorite = state.favorites.includes(entry.id);
     if (query && ![entry.name, entry.description, entry.category].some(v => v.toLowerCase().includes(query))) continue;
-    if (category && entry.category !== category) continue;
+    if (category && !(category === "Custom" ? entry.custom : entry.category === category)) continue;
     if (size && (size === "other" ? knownSizes.includes(dim) : size !== dim)) continue;
     if ($("favorites-only").checked && !favorite) continue;
     const card = element("article", "", "card");
@@ -231,7 +233,7 @@ function paintLibrary() {
     const activity = state.progress[entry.id] ? " · In progress" : state.completed.includes(entry.id) ? " · Completed" : "";
     const actions = element("div", "", "toolbar");
     actions.append(button(state.progress[entry.id] ? "Continue" : "Play", () => go("play", entry.id)));
-    if (entry.category === "Custom") {
+    if (entry.custom) {
       actions.append(button("Edit", () => go("create", entry.id)), button("Export", () => exportPuzzle(entry)),
         button("Delete", () => {
           if (!confirm(`Delete “${entry.name}” and its saved progress? Play records will remain.`) || !confirm("Confirm permanent deletion of this custom puzzle.")) return;
@@ -247,8 +249,8 @@ function paintLibrary() {
         }));
     }
     card.append(head, element("h4", entry.name), element("p", `${dim} · ${entry.category}${activity}`, "meta"),
-      ...[entry.workload, entry.description].filter(Boolean).map(text => element("p", text)), actions);
-    $(entry.category === "Custom" ? "custom" : "builtins").append(card);
+      ...[entry.workload ?? entry.difficulty, entry.description].filter(Boolean).map(text => element("p", text)), actions);
+    $(entry.custom ? "custom" : "builtins").append(card);
   }
   for (const [id, empty] of [["builtins", "No built-in puzzle matches."], ["custom", "No matching custom puzzles."]]) {
     if (!$(id).children.length) $(id).append(element("p", empty));
@@ -447,6 +449,8 @@ function completeGame() {
   const personalBest = isBetterScore(score,state.best[entry.id]);
   if (personalBest) state.best[entry.id] = score;
   $("finish-summary").textContent = scoreSummary(score) + (personalBest ? " · Personal best" : "");
+  recordJourney(state.journey,state.records.at(-1),builtins);
+  if (campaignRun) saveLevel(state.records.at(-1));
   if (state.records.length > recordLimit) state.records.shift();
   store();
   renderGame();
@@ -578,7 +582,7 @@ $("solve").onclick = async () => {
 };
 
 function setDrawing(width, height, entry, solution, key, history = {undo:[], redo:[]}) {
-  drawing = {width,height,id:entry?.id,key,marks:solution ?? blankMarks(width,height),...history,
+  drawing = {width,height,id:entry?.id,extras:puzzleExtras(entry),key,marks:solution ?? blankMarks(width,height),...history,
     report:null,puzzle:null,revision:0,busy:false};
   $("width").value = width;
   $("height").value = height;
@@ -614,7 +618,7 @@ function captureDraft() {
   }
   drawing.key ??= crypto.randomUUID();
   delete state.drafts[drawing.key];
-  state.drafts[drawing.key] = {width,height,id,marks:packMarks(marks),preview:Boolean(puzzle),
+  state.drafts[drawing.key] = {width,height,id,...drawing.extras,marks:packMarks(marks),preview:Boolean(puzzle),
     name:$("puzzle-name").value,description:$("description").value,...packHistory(drawing)};
   listDrafts();
   queueSave();
@@ -721,7 +725,8 @@ $("verify").onclick = async () => {
   }
 };
 function draftEntry() {
-  return {id:drawing.id, name:$("puzzle-name").value.trim() || "Untitled puzzle",
+  return {id:drawing.id, ...drawing.extras,
+    ...(drawing.extras.source === "image" ? {pattern:packMarks(drawing.marks.map(bit=>Number(bit===1)))} : {}), name:$("puzzle-name").value.trim() || "Untitled puzzle",
     description:$("description").value.trim(), puzzle:drawing.puzzle};
 }
 $("export-custom").onclick = () => exportPuzzle(draftEntry());
@@ -740,6 +745,7 @@ $("save-custom").onclick = () => {
     delete state.best[entry.id];
   }
   state.custom = [...state.custom.filter(item => item.id !== entry.id), entry];
+  recordCreation(state.journey,entry.id,entry.source === "image");
   drawing.id = entry.id;
   captureDraft();
   if (store()) feedback("create-status", `Saved “${entry.name}” in My puzzles.`, "success");
@@ -751,7 +757,7 @@ function metadata(source) {
   if (typeof name !== "string" || name.length > 80 || typeof description !== "string" || description.length > 500) {
     throw Error("Invalid puzzle name or description.");
   }
-  return {name:name.trim() || "Imported puzzle", description};
+  return {name:name.trim() || "Imported puzzle", description, ...puzzleExtras(input,false)};
 }
 async function populateEditor(entry, isCurrent, autosave = true) {
   const report = await analyze(entry.puzzle);
@@ -867,12 +873,12 @@ $("error-feedback").onchange = () => {
   store();
 };
 function routePage() {
-  const [page, id] = location.hash.slice(1).split("/");
-  const next = ["library","play","create","records","settings","result"].includes(page) ? page : "library";
+  const [page, id, mode] = location.hash.slice(1).split("/");
+  const next = ["library","play","create","records","settings","result","image","campaign"].includes(page) ? page : "library";
   if (route === "play") {
     if (game && !game.done && game.marks.some(mark => mark !== -1) &&
         !confirm("Leave this game? Your progress will stay saved.")) {
-      history.replaceState(null, "", "#play/" + game.entry.id);
+      history.replaceState(null, "", "#play/" + game.entry.id + (campaignRun ? "/chapter" : ""));
       return;
     }
     pause();
@@ -889,6 +895,8 @@ function routePage() {
   }
   const entry = allPuzzles().find(item => item.id === id);
   if (next === "play") {
+    campaignRun = mode === "chapter";
+    if (campaignRun && !campaignOpen(id)) { go("campaign"); return; }
     if (entry) startGame(entry, epoch);
     else go("library");
   } else if (next === "create") {
@@ -897,7 +905,7 @@ function routePage() {
     if (saved) { restoreDraft(saved); return; }
     setDrawing(5, 5);
     listDrafts();
-    if (entry?.category === "Custom") {
+    if (entry?.custom) {
       const current = drawing, revision = current.revision;
       const valid = () => epoch === routeVersion && current === drawing && revision === drawing.revision;
       feedback("create-status", "Loading the saved puzzle…");
@@ -924,7 +932,8 @@ function routePage() {
       Completed:new Date(record.completedAt).toLocaleString(),
       Attempt:record.first ? "First completion" : "Replay"
     }).flatMap(([name,value]) => [element("dt",name), element("dd",String(value))]));
-  } else if (next === "records") renderRecords();
+  } else if (next === "campaign") renderCampaign();
+  else if (next === "records") { renderProfile(); renderRecords(); }
   else if (next === "library") paintLibrary();
 }
 for (const id of ["search","dimension","category","favorites-only"]) $(id).oninput = paintLibrary;

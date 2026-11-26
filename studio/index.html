@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="moonpicross-studio-version" content="0.3.2">
+  <meta name="moonpicross-studio-version" content="0.4.0">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>MoonPicross Studio</title>
   <link rel="stylesheet" href="styles.css">
@@ -13,8 +13,10 @@
     <a class="brand" href="#library"><span class="logo" aria-hidden="true">◩</span> MoonPicross <span class="brand-sub">Studio</span></a>
     <nav aria-label="Main navigation">
       <a href="#library" data-route="library">Library</a>
+      <a href="#image" data-route="image">Image</a>
+      <a href="#campaign" data-route="campaign">Chapters</a>
       <a href="#create" data-route="create">Create</a>
-      <a href="#records" data-route="records">Records</a>
+      <a href="#records" data-route="records">Profile</a>
       <a href="#settings" data-route="settings">Settings</a>
     </nav>
   </div>
@@ -125,16 +127,73 @@
     </div>
   </section>
 
+  <section id="image-page" data-page hidden>
+    <h1>Image to Picross</h1>
+    <p>Choose a photo, adjust the crop and turning point between black and white, then check the puzzle. Images are processed on this device.</p>
+    <div class="image-layout">
+      <section class="surface">
+        <h2>Source and crop</h2>
+        <div class="toolbar"><label class="file button">Choose PNG, JPEG or WebP<input id="photo-file" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="photo-clear">Clear image</button></div>
+        <p class="muted">Up to 12 MiB and 16 megapixels. Choose a still image.</p>
+        <canvas id="photo-preview" width="1" height="1" aria-label="Grayscale crop preview"></canvas>
+        <p id="photo-crop-info" class="muted"></p>
+        <div id="photo-adjustments" class="photo-controls">
+          <label>Board preset <select id="photo-preset"><option value="">Custom</option><option>5</option><option selected>10</option><option>15</option><option>20</option></select></label>
+          <label>Columns <input id="photo-width" type="number" min="1" max="30" value="10"></label>
+          <label>Rows <input id="photo-height" type="number" min="1" max="30" value="10"></label>
+          <label>Crop ratio <select id="photo-ratio"><option value="board">Match board</option><option value="original">Keep image ratio</option><option value="square">Square</option><option value="custom">Custom</option></select></label>
+          <label>Custom ratio width <input id="photo-ratio-x" type="number" min="1" value="4"></label>
+          <label>Custom ratio height <input id="photo-ratio-y" type="number" min="1" value="3"></label>
+          <label>Crop zoom <input id="photo-zoom" type="range" min="100" max="400" value="100"><output>100</output></label>
+          <label>Crop horizontal <input id="photo-x" type="range" min="0" max="100" value="50"><output>50</output></label>
+          <label>Crop vertical <input id="photo-y" type="range" min="0" max="100" value="50"><output>50</output></label>
+          <label>Black threshold <input id="photo-threshold" type="range" min="0" max="255" value="128"><output>128</output></label>
+          <label>Brightness <input id="photo-bright" type="range" min="-100" max="100" value="0"><output>0</output></label>
+          <label>Contrast <input id="photo-contrast" type="range" min="25" max="200" value="100"><output>100</output></label>
+          <label>Target fill %, 0 uses threshold <input id="photo-target" type="range" min="0" max="100" value="0"><output>0</output></label>
+          <label>Noise cleanup <select id="photo-noise"><option value="0">Off</option><option value="1">Isolated cells</option><option value="2">Stronger</option></select></label>
+          <label>Minimum black region <input id="photo-region" type="number" min="1" max="12" value="1"></label>
+          <label><input id="photo-invert" type="checkbox"> Invert black and white</label>
+        </div>
+      </section>
+      <section class="surface">
+        <h2>Puzzle preview</h2>
+        <p>Tap a cell to edit it. Adjusting the crop or filters regenerates the preview.</p>
+        <label><input id="photo-edge" type="checkbox"> Show pattern edges</label>
+        <p id="photo-density"></p>
+        <div class="photo-board-shell"><div id="photo-board"></div></div>
+        <p id="photo-status" class="status" role="status"></p>
+        <div class="photo-controls">
+          <label>Name <input id="photo-name" maxlength="80"></label>
+          <label>Description <textarea id="photo-description" maxlength="500" rows="2"></textarea></label>
+          <label>Category <select id="photo-category"><option>Custom</option><option>Animals</option><option>Plants</option><option>Objects</option><option>Landscapes</option><option>Shapes</option><option>Symbols</option></select></label>
+          <label>Difficulty <select id="photo-difficulty"><option value="">Unrated</option><option>Starter</option><option>Standard</option><option>Advanced</option><option>Challenge</option></select></label>
+        </div>
+        <div class="toolbar"><button id="photo-verify">Check uniqueness</button><button id="photo-save" class="primary">Save puzzle</button><button id="photo-play">Save and play</button><button id="photo-export">Export JSON</button><button id="photo-editor">Continue in Create</button></div>
+      </section>
+    </div>
+  </section>
+
+  <section id="campaign-page" data-page hidden>
+    <h1>Chapters</h1><p>Finish each level to open the next. Chapter clears earn a ribbon.</p>
+    <div id="chapters"></div>
+  </section>
+
   <section id="result-page" data-page hidden>
     <a href="#records">← Play records</a>
     <h1 id="result-title"></h1>
     <div class="surface"><h2>Completed puzzle</h2><dl id="result-detail"></dl></div>
     <p id="result-best"></p>
-    <button id="replay">Play again</button> <a href="#library">Choose another puzzle</a>
+    <button id="replay">Play again</button> <a href="#library">Library</a> · <a href="#campaign">Chapters</a>
   </section>
 
   <section id="records-page" data-page hidden>
-    <h1>Play records</h1><p>Completion history on this browser, including time, errors, hints and undos.</p>
+    <h1>Player profile</h1>
+    <div class="surface"><dl id="profile-stats"></dl></div>
+    <h2>Chapter progress</h2><ul id="profile-chapters"></ul>
+    <h2>Achievements</h2><div class="cards" id="badges"></div>
+    <h2>Recently played</h2><ul id="profile-recent"></ul>
+    <h2>Play records</h2>
     <div id="results" class="results"></div>
   </section>
 
@@ -167,7 +226,9 @@
 </main>
 <script src="engine.js"></script>
 <script src="catalog.js"></script>
+<script src="journey.js"></script>
 <script src="storage.js"></script>
 <script src="app.js"></script>
+<script src="image.js"></script>
 </body>
 </html>
