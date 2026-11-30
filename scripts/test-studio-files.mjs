@@ -164,17 +164,30 @@ try {
 
   await click("#sample");
   await count("#board .cell", 25);
-  const cellAt = async (selector, index) => evaluate(`(() => {
-    const cell = document.querySelectorAll(${JSON.stringify(selector)})[${index}];
-    cell.scrollIntoView({block:"nearest",inline:"nearest"});
-    const rect=cell.getBoundingClientRect();
-    return {x:Math.floor(rect.x+rect.width/2),y:Math.floor(rect.y+rect.height/2)};
-  })()`);
+  async function strokePoints(selector,start,end) {
+    return evaluate(`(async () => {
+      const cells = document.querySelectorAll(${JSON.stringify(selector)});
+      cells[${start}].scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return [${start}, ${end}].map(index => {
+        const cell = cells[index];
+        const r = cell.getBoundingClientRect();
+        const x = Math.floor(r.x+r.width/2), y = Math.floor(r.y+r.height/2);
+        if (document.elementFromPoint(x,y)?.closest(".cell") !== cell) {
+          throw Error("Cell " + index + " is outside the input hit area at " + x + "," + y);
+        }
+        return {x,y};
+      });
+    })()`);
+  }
   async function mouseStroke(selector,start,end,button="left") {
-    const from=await cellAt(selector,start), to=await cellAt(selector,end);
-    await send("Input.dispatchMouseEvent",{type:"mousePressed",...from,button,clickCount:1});
-    await send("Input.dispatchMouseEvent",{type:"mouseMoved",...to,buttons:button==="left"?1:2});
-    await send("Input.dispatchMouseEvent",{type:"mouseReleased",...to,button,clickCount:1});
+    const [from,to] = await strokePoints(selector,start,end);
+    const buttons = button === "left" ? 1 : 2;
+    await send("Input.dispatchMouseEvent",{type:"mouseMoved",...from,buttons:0});
+    await send("Input.dispatchMouseEvent",{type:"mousePressed",...from,button,buttons,clickCount:1});
+    await waitFor(()=>evaluate(`document.querySelectorAll(${JSON.stringify(selector)})[${start}].hasAttribute("data-stroke")`), "mouse stroke start");
+    await send("Input.dispatchMouseEvent",{type:"mouseMoved",...to,buttons});
+    await send("Input.dispatchMouseEvent",{type:"mouseReleased",...to,button,buttons:0,clickCount:1});
   }
   await mouseStroke("#board .cell",0,3);
   await count("#board .cell.black",4);
@@ -188,8 +201,7 @@ try {
   await count("#board .cell.white",0);
   await send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
   await click("#play-drag");
-  const touchStart=await cellAt("#board .cell",10);
-  const touchEnd=await cellAt("#board .cell",13);
+  const [touchStart,touchEnd]=await strokePoints("#board .cell",10,13);
   await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[touchStart]});
   await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[touchEnd]});
   await send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
