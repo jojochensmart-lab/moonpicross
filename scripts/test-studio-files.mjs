@@ -689,7 +689,10 @@ try {
   const legacy = {version:1, settings:{theme:"dark"}, custom:[], progress:{}, favorites:["diamond"], recent:[], records:[], completed:[]};
   await evaluate("localStorage.setItem(" + JSON.stringify(key) + "," + JSON.stringify(JSON.stringify(legacy)) + ")");
   await send("Page.reload");
-  await waitFor(() => evaluate('document.documentElement.dataset.theme === "dark"'), "legacy theme");
+  await waitFor(
+    () => evaluate('document.readyState === "complete" && document.documentElement?.dataset?.theme === "dark"'),
+    "legacy theme after document and app initialization",
+  );
   await go("library");
   await waitFor(() => evaluate(`document.querySelector('[data-id="diamond"] .card-head button')?.getAttribute("aria-pressed") === "true"`), "legacy favorite");
   await evaluate('localStorage.setItem("moonpicross-studio-v1", "{broken"); localStorage.setItem("moonpicross-studio-v1-recovery", "{also broken")');

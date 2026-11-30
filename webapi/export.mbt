@@ -43,7 +43,10 @@ pub fn derive_puzzle(size : Int32, bits : String) -> String {
 
 ///|
 pub fn derive_grid(width : Int32, height : Int32, bits : String) -> String {
-  if width < 1 || width > 30 || height < 1 || height > 30 ||
+  if width < 1 ||
+    width > 30 ||
+    height < 1 ||
+    height > 30 ||
     bits.length() != width * height {
     return error("Invalid grid dimensions.")
   }
@@ -67,7 +70,12 @@ pub fn generate_puzzle(size : Int32, seed : UInt32, target : String) -> String {
 }
 
 ///|
-pub fn generate_square(size : Int32, seed : UInt32, target : String, density : Int32) -> String {
+pub fn generate_square(
+  size : Int32,
+  seed : UInt32,
+  target : String,
+  density : Int32,
+) -> String {
   if size < 5 || size > 20 || density < 20 || density > 75 {
     return error("Select a size from 5 to 20 and density from 20 to 75.")
   }
