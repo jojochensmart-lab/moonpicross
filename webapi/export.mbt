@@ -80,15 +80,20 @@ pub fn generate_square(
     return error("Select a size from 5 to 20 and density from 20 to 75.")
   }
   let level = if target == "" { None } else { Some(target) }
-  let config : @core.GenerationConfig = {
+  let outcomes : Map[String, Int32] = Map([])
+  let result = @core.generate(
     size,
     seed,
     density,
-    attempts: 24,
-    limits: @core.Limits::default(),
-    level,
-  }
-  match config.run() {
+    24,
+    @core.Limits::default(),
+    target=level,
+    observe=answer => {
+      let status = @debug.to_string(answer.status)
+      outcomes[status] = outcomes.get(status).unwrap_or(0) + 1
+    },
+  )
+  match result {
     Ok(g) => {
       let puzzle : @core.Puzzle = { version: 1, rows: g.rows, cols: g.cols, }
       Json::object({
@@ -97,6 +102,8 @@ pub fn generate_square(
         "difficulty": @core.difficulty(g.result).to_json(),
       }).stringify()
     }
+    Err(AttemptLimit) =>
+      Json::object({ "error": Json("AttemptLimit"), "outcomes": Json(outcomes) }).stringify()
     Err(e) => error(@debug.to_string(e))
   }
 }

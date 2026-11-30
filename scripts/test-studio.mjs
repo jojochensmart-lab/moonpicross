@@ -37,6 +37,8 @@ assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify({version:1,rows
 assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify({version:1,rows:[[1]],cols:[[]]}), false)).status,"NoSolution");
 const originalSeed = globalThis.generate_puzzle(5,7,"Easy");
 assert.equal(globalThis.generate_square(5,7,"Easy",45), originalSeed);
+const exhausted = JSON.parse(globalThis.generate_square(20,7,"",45));
+assert.deepEqual(exhausted,{error:"AttemptLimit",outcomes:{Budget:10,Multiple:14}});
 const large = JSON.parse(globalThis.generate_square(20,175,"",45));
 assert.ok(!large.error, large.error);
 assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify(large.puzzle),false)).status,"Unique");
@@ -49,7 +51,11 @@ for (const [width,height] of [[5,7],[10,12],[20,20]]) {
     let accepted = 0, deviation = 0;
     for (let seed = 1; seed <= 6; seed++) {
       const sample = generate(width,height,seed,45,"",symmetric);
-      if (sample.error) { assert.match(sample.error,/24 attempts/); continue; }
+      if (sample.error) {
+        assert.equal(sample.error,"AttemptLimit");
+        assert.equal(Object.values(sample.outcomes).reduce((sum,count)=>sum+count,0),24);
+        continue;
+      }
       const result = JSON.parse(globalThis.analyze_puzzle(JSON.stringify(sample.puzzle), false));
       assert.equal(result.status,"Unique");
       assert.ok(sample.attempts <= 24);

@@ -231,8 +231,21 @@ try {
   assert.notEqual(await evaluate('document.querySelector("#clock").textContent'), "0:00");
   assert.equal(await evaluate('document.querySelector("#undo").disabled'), false);
   await click("#solve");
-  await has("#status", "Solution preview.");
-  assert.ok(await evaluate('document.querySelector("#steps").children.length'));
+  await waitFor(()=>evaluate('!document.querySelector("#solve").disabled'), "solver trace render");
+  assert.match(await evaluate('document.querySelector("#status").textContent'),/Solution preview\./);
+  await has("#steps", "Answer preview");
+  await click("#trace-next");
+  await has("#steps", "Constraint propagation on row");
+  const deduction = await evaluate("game.analysis.steps[0]");
+  assert.ok(deduction.indices.length > 0);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll("#board .cell")).flatMap((node,i) =>
+    node.classList.contains("trace-cell") ? [[i, Number(node.classList.contains("black"))]] : [])`),
+    deduction.indices.map((index,i)=>[index,deduction.values[i]]));
+  await click("#trace-prev");
+  await has("#steps", "All cells are unknown");
+  await count("#board .cell.black", 0);
+  await click("#trace-answer");
+  await count("#board .cell.black", 13);
   await click("#solve");
   await has("#status", "Back to your board.");
   await click("#cross-mode");
@@ -259,6 +272,38 @@ try {
   await go("records");
   await has("#results", "First completion");
   await has("#results", "12 errors · 1 hints · 1 undos");
+
+  await go("play/tulip");
+  await waitFor(()=>evaluate('typeof game !== "undefined" && game?.entry.id === "tulip"'));
+  await click("#solve");
+  await has("#status","Unique solution");
+  const traceStep = await evaluate('game.analysis.steps.findIndex(step => step.kind === "branch") + 1');
+  assert.ok(traceStep > 0);
+  const seek = index => evaluate(`(() => {
+    const slider = document.getElementById("trace-position");
+    slider.value = ${index};
+    slider.dispatchEvent(new Event("input"));
+  })()`);
+  await seek(traceStep-1);
+  const parent = await evaluate("game.preview");
+  await click("#trace-next");
+  await has("#steps","DFS branch");
+  await count("#board .trace-cell",1);
+  const branch = await evaluate('game.analysis.steps[game.tracePosition-1]');
+  assert.equal(await evaluate(`game.preview[${branch.indices[0]}]`),branch.values[0]);
+  const backtrack = await evaluate(`game.analysis.steps.findIndex((step,i) => i >= ${traceStep} && step.kind === "backtrack" && step.depth === ${branch.depth}) + 1`);
+  assert.ok(backtrack > traceStep);
+  await seek(backtrack);
+  await has("#steps","DFS backtrack");
+  assert.deepEqual(await evaluate("game.preview"),parent);
+  const column = await evaluate('game.analysis.steps.findIndex(step => step.kind === "column") + 1');
+  assert.ok(column > 0);
+  await seek(column);
+  await has("#steps","Constraint propagation on column");
+  await has("#metrics","backtracks");
+  await click("#solve");
+  await count("#board .trace-cell",0);
+  assert.equal(await evaluate("game.marks.every(value=>value===-1) && !game.done"),true);
 
   await go("create");
   await count("#drawing .cell", 25);

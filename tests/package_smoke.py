@@ -78,13 +78,18 @@ fn main {
     size: 5, seed: 7U, density: 45, attempts: 24, limits, level: None,
   }
   guard config.run() is Ok(generated) && generated.result.status is @core.Unique else { abort("generation") }
+  let exported : @core.Puzzle = { version: 1, rows: generated.rows, cols: generated.cols, }
+  let restored = @core.Puzzle::from_json(exported.to_json().stringify()).unwrap()
+  let proof = restored.solve(limits).unwrap()
+  guard proof.status is @core.Unique && proof.first == Some(generated.grid) else { abort("generated JSON") }
   let clues = [[1], [1]]
   let limited = @core.solve_bounded(clues, clues, limits, max_depth=0)
   guard limited.status is @core.Budget else { abort("budget") }
   println("consumer checks passed")
 }
 ''', encoding="utf-8")
-for args in (("check", "--target", "wasm-gc"), ("run", "consumer", "--target", "wasm-gc"),
+for args in (("check", "--target", "wasm-gc"), ("check", "--target", "js"),
+             ("run", "consumer", "--target", "wasm-gc"),
              ("run", "consumer", "--target", "js")):
     result = subprocess.run(["moon", *args], cwd=workspace, text=True, capture_output=True,
                             encoding="utf-8", errors="replace", timeout=60)

@@ -85,7 +85,18 @@
         <button id="solve">Analyze and preview solution</button>
         <button id="save">Export puzzle</button>
         <p id="metrics" class="muted"></p>
-        <details id="trace"><summary>Solver trace</summary><ol id="steps"></ol></details>
+        <details id="trace" hidden>
+          <summary>Replay solver trace</summary>
+          <div class="toolbar">
+            <button id="trace-prev">Previous</button>
+            <button id="trace-next">Next</button>
+            <button id="trace-answer">Show answer</button>
+          </div>
+          <label for="trace-position">Step</label>
+          <input id="trace-position" type="range" min="0" max="0" value="0">
+          <p id="steps" class="status" role="status"></p>
+          <p id="trace-limit" class="muted" hidden>The solver reached the trace display limit. The answer and statistics reflect the full run.</p>
+        </details>
       </aside>
     </div>
   </section>

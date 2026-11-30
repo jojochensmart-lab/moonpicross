@@ -118,5 +118,19 @@ def audit(path):
               f"{statistics.mean(c[2] for c in cases):.2f} | {sum(c[3] for c in failed)} / {sum(c[4] for c in failed)} |")
 
 
+def compare_backends(wasm_path, js_path):
+    def stable_rows(path):
+        with open(path, encoding="utf-8-sig", newline="") as source:
+            return [row[:9] + row[10:] for row in list(csv.reader(source))[1:]]
+
+    wasm_rows, js_rows = stable_rows(wasm_path), stable_rows(js_path)
+    assert len(wasm_rows) == len(js_rows)
+    for wasm, js in zip(wasm_rows, js_rows):
+        assert wasm == js, (wasm, js)
+    print(f"JS and Wasm GC: {len(wasm_rows)} generator outcomes, counters and witnesses match")
+
+
 if __name__ == "__main__":
     audit(sys.argv[1])
+    if len(sys.argv) > 2:
+        compare_backends(sys.argv[1], sys.argv[2])

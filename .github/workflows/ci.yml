@@ -76,7 +76,14 @@ jobs:
         shell: bash
         run: |
           moon run demo --target wasm-gc --release -- stability > _build/stability.csv
-          python -X utf8 tests/stability_audit.py _build/stability.csv
+          moon run demo --target js --release -- stability > _build/stability-js.csv
+          python -X utf8 tests/stability_audit.py _build/stability.csv _build/stability-js.csv
+      - name: Compare solver results, statistics, and trace across backends
+        shell: bash
+        run: |
+          moon run demo --target wasm-gc --release -- parity > _build/solver-wasm.jsonl
+          moon run demo --target js --release -- parity > _build/solver-js.jsonl
+          diff -u _build/solver-wasm.jsonl _build/solver-js.jsonl
       - name: Build and verify core release archives
         shell: pwsh
         run: |

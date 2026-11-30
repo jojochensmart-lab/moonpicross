@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Replay the solver trace on the board, with cell highlights for constraint propagation, branch choices and backtracking.
+- Show solver outcome counts when seeded generation reaches its attempt limit. Compare JS and Wasm GC results and seed outcomes in CI.
+
 - Batch mouse and optional touch drawing into a single undo step.
 - Add canvas transforms and draft copies, live clue refresh, library difficulty and tag filters, and detail averaging for image puzzles.
 - Preserve newer saves and validate backups before replacing local data.

@@ -93,7 +93,8 @@ try {
 // Propose deterministic rectangular patterns and let MoonBit verify each candidate.
 function generateRectangle(width, height, seed, density, level, symmetric = false) {
   let random = seed || 1;
-  let budgetHits = 0, best, distance = Infinity;
+  const outcomes = {};
+  let best, distance = Infinity;
   for (let attempt = 1; attempt <= 24; attempt++) {
     const samples = symmetric ? Math.ceil(width / 2) : width;
     const sample = Array.from({length:samples * height}, () => {
@@ -108,7 +109,7 @@ function generateRectangle(width, height, seed, density, level, symmetric = fals
     }).join("");
     const raw = self.derive_grid(width, height, bits);
     const report = JSON.parse(self.analyze_puzzle(raw, false));
-    if (report.status === "Budget") budgetHits++;
+    outcomes[report.status] = (outcomes[report.status] ?? 0) + 1;
     if (report.status === "Unique" && (!level || report.difficulty.level === level)) {
       const actual = report.first.reduce((sum, cell) => sum + cell, 0) * 100 / bits.length;
       const gap = Math.abs(actual - density);
@@ -117,8 +118,7 @@ function generateRectangle(width, height, seed, density, level, symmetric = fals
     }
   }
   if (best) return {puzzle:best, attempts:24, closest:true};
-  return {error: "No verified match in 24 attempts (" + budgetHits +
-    " solver budget limits). Try Any complexity, a different seed, or a smaller board."};
+  return {error:"AttemptLimit", outcomes};
 }
 
 let worker;
@@ -305,6 +305,7 @@ function bindStroke(container, cells, width, controls) {
     stroke.last = index;
   }
   container.onpointerdown = event => {
+    if (stroke) return;
     suppressClick = false;
     const index = cellIndex.get(event.target.closest(".cell"));
     const direct = event.pointerType !== "touch" || controls.touch.checked;
@@ -490,7 +491,9 @@ function newProgress(length) {
 }
 function resetGame(entry, solution, saved) {
   game = {entry, solution, ...(saved ?? newProgress(solution.length)),
-    ...(saved ? unpackHistory(saved) : {undo:[],redo:[]}), flag:-1, hinted:-1, reveal:false, preview:null, done:false};
+    ...(saved ? unpackHistory(saved) : {undo:[],redo:[]}), flag:-1, hinted:-1, reveal:false, preview:null, analysis:null, done:false};
+  $("trace").open = false;
+  $("trace").hidden = true;
   $("steps").replaceChildren();
   $("metrics").textContent = stats(entry.puzzle);
   gameGrid = grid($("board"), entry.puzzle.cols.length, entry.puzzle.rows.length, entry.puzzle, playMark, {touch:$("play-drag"),value:playValue,commit:markMany});
@@ -512,7 +515,11 @@ function renderGame() {
   $("pause-game").disabled = done || Boolean(preview);
   $("paused-cover").hidden = !paused;
   $("board-shell").hidden = paused;
-  paintGrid(gameGrid, preview ?? marks, solution, state.settings.errors ? flag : -1, hinted, reveal);
+  paintGrid(gameGrid, preview ?? marks, preview ? undefined : solution,
+    preview || !state.settings.errors ? -1 : flag, preview ? -1 : hinted, !preview && reveal);
+  if (preview) {
+    for (const label of [...gameGrid.rowLabels, ...gameGrid.colLabels]) label.classList.remove("satisfied");
+  }
   $("fill-mode").setAttribute("aria-pressed", String(tool === 1));
   $("cross-mode").setAttribute("aria-pressed", String(tool === 0));
   $("undo").disabled = done || paused || Boolean(preview) || !undo.length;
@@ -656,10 +663,62 @@ $("reset").onclick = () => {
 $("fill-mode").onclick = () => { tool = 1; if (game) renderGame(); };
 $("cross-mode").onclick = () => { tool = 0; if (game) renderGame(); };
 $("save").onclick = () => { if (game) exportPuzzle(game.entry); };
+function renderTrace(position) {
+  const {steps, first} = game.analysis;
+  const answer = position === null;
+  const index = position ?? 0;
+  const branches = [];
+  // Replay only emitted events. Each DFS branch carries the parent board it must restore.
+  let board = blankMarks(gameGrid.width,gameGrid.height);
+  for (const step of steps.slice(0,index)) {
+    if (step.kind === "backtrack") {
+      board = branches.pop();
+    } else {
+      if (step.kind === "branch") branches.push(board.slice());
+      step.indices.forEach((cell,i) => { board[cell] = step.values[i]; });
+    }
+  }
+  const step = steps[index-1];
+  game.tracePosition = index;
+  game.preview = answer && first.length ? first : board;
+  renderGame();
+  const affected = new Set(step?.indices ?? []);
+  gameGrid.cells.forEach((cell,i) => cell.classList.toggle("trace-cell", !answer && affected.has(i)));
+  const width = gameGrid.width, height = gameGrid.height;
+  const line = step && (step.line < height ? "row " + (step.line+1) : "column " + (step.line-height+1));
+  const cell = i => "R" + (Math.floor(i/width)+1) + "C" + (i%width+1);
+  const descriptions = step && {
+    row: `Constraint propagation on ${line}: ${step.candidates} compatible patterns.`,
+    column: `Constraint propagation on ${line}: ${step.candidates} compatible patterns.`,
+    contradiction: `Contradiction on ${line}: no compatible pattern remains.`,
+    branch: `DFS branch: try ${step.values[0] ? "filled" : "empty"} at ${cell(step.indices[0])}.`,
+    backtrack: `DFS backtrack: restore the board before trying ${cell(step.indices[0])}.`,
+  };
+  const markChanges = step && (step.kind === "row" || step.kind === "column") ?
+    " " + step.indices.map((i,j) => `${cell(i)} ${step.values[j] ? "filled" : "empty"}`).join(", ") + "." : "";
+  $("steps").textContent = answer ? "Answer preview. Move to the next step to replay the search." : step ?
+    `Step ${index} of ${steps.length} · Depth ${step.depth} · ${descriptions[step.kind]}${markChanges}` :
+    `Step 0 of ${steps.length} · All cells are unknown before the search.`;
+  $("trace-position").max = steps.length;
+  $("trace-position").value = index;
+  $("trace-position").disabled = !steps.length;
+  $("trace-prev").disabled = !index;
+  $("trace-next").disabled = index === steps.length;
+  $("trace-answer").disabled = answer || !first.length;
+}
+
+$("trace-prev").onclick = () => renderTrace(game.tracePosition-1);
+$("trace-next").onclick = () => renderTrace(game.tracePosition+1);
+$("trace-position").oninput = () => renderTrace(Number($("trace-position").value));
+$("trace-answer").onclick = () => renderTrace(null);
+
 $("solve").onclick = async () => {
   if (!game) return;
   if (game.preview) {
-    game.preview = null;
+    game.preview = game.analysis = null;
+    $("trace").hidden = true;
+    $("trace").open = false;
+    gameGrid.cells.forEach(cell => cell.classList.remove("trace-cell"));
     feedback("status", game.done ? "Puzzle completed." : "Back to your board.");
     resume();
     renderGame();
@@ -672,17 +731,21 @@ $("solve").onclick = async () => {
     const report = await analyze(current.entry.puzzle, true);
     if (game !== current) return;
     pause();
-    game.preview = report.first;
-    renderGame();
+    game.analysis = report;
+    renderTrace(report.first.length ? null : 0);
+    $("trace").hidden = false;
+    $("trace").open = true;
+    $("trace-limit").hidden = !report.trace_truncated;
     $("metrics").textContent = stats(game.entry.puzzle, report);
-    $("steps").replaceChildren(...report.steps.map(step =>
-      element("li", `Depth ${step.depth} · ${step.kind} · ${step.candidates} candidates · ${step.indices.length} affected cells`)));
-    if (report.trace_truncated) $("steps").append(element("li", "Trace reached its display limit."));
-    feedback("status", "Solution preview. Your marks and result are unchanged.");
+    feedback("status", (report.first.length ? "Solution preview. " : "") +
+      (statusText[report.status] ?? report.status) + " · Your marks and result are unchanged.");
   } catch (error) {
     if (game === current) {
+      game.preview = game.analysis = null;
+      $("trace").hidden = true;
+      resume();
+      renderGame();
       feedback("status", error.message, "error");
-      $("solve").disabled = false;
     }
   }
 };
@@ -980,8 +1043,11 @@ $("generate").onclick = async () => {
     const result = width === height && !symmetric ? await compute("generate_square", width, seed, level, density) :
       await compute("generate_rectangle", width, height, seed, density, level, symmetric);
     if (!valid()) return;
-    if (result.error) throw Error(result.error === "AttemptLimit" ?
-      "No verified match within the generation budget. Try another seed, density or size." : result.error);
+    if (result.error === "AttemptLimit") {
+      const counts = result.outcomes ?? {};
+      throw Error(`No matching unique puzzle in 24 attempts. Solver outcomes: ${counts.Budget ?? 0} budget limits, ${counts.Multiple ?? 0} multiple solutions, ${counts.NoSolution ?? 0} no solution, ${counts.Unique ?? 0} unique. Try another seed, size or complexity.`);
+    }
+    if (result.error) throw Error(result.error);
     await populateEditor({name:`Seed ${seed}`, description:"", puzzle:result.puzzle}, valid);
     if (drawing !== current && epoch === routeVersion) feedback("create-status",
       `Unique puzzle generated in ${result.attempts} attempts. Fill: ${Math.round(
