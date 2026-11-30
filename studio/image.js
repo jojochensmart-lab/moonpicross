@@ -141,7 +141,8 @@ function processPhoto() {
     photoCanvas.height = Math.max(1,Math.round(photoCanvas.width/ratio));
     photoContext.fillStyle = "#fff";
     photoContext.fillRect(0,0,photoCanvas.width,photoCanvas.height);
-    photoContext.imageSmoothingEnabled = false;
+    const average = $("photo-average").checked;
+    photoContext.imageSmoothingEnabled = average;
     photoContext.drawImage(photo,sx,sy,cw,ch,0,0,photoCanvas.width,photoCanvas.height);
     const brightness = $("photo-bright").valueAsNumber;
     const contrast = $("photo-contrast").valueAsNumber/100;
@@ -154,6 +155,15 @@ function processPhoto() {
     }
     photoContext.putImageData(pixels,0,0);
     const values = Array.from({length:width*height},(_,i)=>{
+      if (average) {
+        const left=Math.floor((i%width)*photoCanvas.width/width);
+        const top=Math.floor(Math.floor(i/width)*photoCanvas.height/height);
+        const right=Math.max(left+1,Math.floor(((i%width)+1)*photoCanvas.width/width));
+        const bottom=Math.max(top+1,Math.floor((Math.floor(i/width)+1)*photoCanvas.height/height));
+        let sum=0;
+        for (let y=top;y<bottom;y++) for (let x=left;x<right;x++) sum+=pixels.data[(y*photoCanvas.width+x)*4];
+        return Math.round(sum/((right-left)*(bottom-top)));
+      }
       const x = Math.min(photoCanvas.width-1,Math.floor(((i%width)+0.5)*photoCanvas.width/width));
       const y = Math.min(photoCanvas.height-1,Math.floor((Math.floor(i/width)+0.5)*photoCanvas.height/height));
       return pixels.data[(y*photoCanvas.width+x)*4];
@@ -162,16 +172,24 @@ function processPhoto() {
     const invert = $("photo-invert").checked;
     let marks;
     if (density > 0) {
-      const order = values.map((value,i)=>({i,value:invert?255-value:value})).sort((a,b)=>a.value-b.value || a.i-b.i);
-      const cutoff = order[Math.max(0,Math.round(order.length*density/100)-1)].value;
-      marks = values.map(value => Number((invert?255-value:value)<=cutoff));
+      const order=values.map(value=>invert ? 255-value : value).sort((a,b)=>a-b);
+      const requested=order.length*density/100;
+      let chosen=0;
+      for (let end=1;end<=order.length;end++) {
+        if (end<order.length && order[end-1]===order[end]) continue;
+        if (Math.abs(end-requested)<Math.abs(chosen-requested)) chosen=end;
+      }
+      const cutoff=order[chosen-1] ?? -1;
+      marks=values.map(value=>Number((invert ? 255-value : value)<=cutoff));
     } else {
       const threshold = $("photo-threshold").valueAsNumber;
       marks = values.map(value => Number(invert ? value>=threshold : value<threshold));
     }
     photoMarks = cleanPhoto(marks,width,height,Number($("photo-noise").value),$("photo-region").valueAsNumber);
     photoBoard(width,height);
-    $("photo-crop-info").textContent = Math.round(cw)+" × "+Math.round(ch)+" source pixels · nearest-neighbor sampling";
+    if (density) $("photo-density").textContent += " · target " + density + "%";
+    $("photo-crop-info").textContent=Math.round(cw)+" × "+Math.round(ch)+" source pixels · "+
+      (average ? "area averaging" : "nearest-neighbor sampling");
   } catch(error) {
     $("photo-board").replaceChildren();
     feedback("photo-status",error.message,"error");

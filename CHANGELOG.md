@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Batch mouse and optional touch drawing into a single undo step.
+- Add canvas transforms and draft copies, live clue refresh, library difficulty and tag filters, and detail averaging for image puzzles.
+- Preserve newer saves and validate backups before replacing local data.
+
 ## 1.0.0 — Release candidate
 
 - Freeze the offline Studio with 40 built-in puzzles, 36 chapter levels, 12 achievements, the image workbench and a separate UTC daily challenge.

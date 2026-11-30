@@ -29,7 +29,7 @@ function feedback(id, text, kind = "") {
   node.classList.toggle("success", kind === "success");
   if (id === "notice") node.hidden = !text;
 }
-let currentRaw, goodRaw, saveTimer, dirty = false, storageLocked = false;
+let currentRaw, goodRaw, saveTimer, dirty = false, storageLocked = false, newerSave = false;
 function store(next = state, replace = false) {
   clearTimeout(saveTimer);
   saveTimer = undefined;
@@ -37,11 +37,15 @@ function store(next = state, replace = false) {
     if (localStorage.getItem(storageKey) !== currentRaw) {
       throw Error("Another tab changed the saved data. Download any unsaved work, reload, then try again.");
     }
+    if (newerSave) throw Error("This save requires a newer Studio. The original data is still intact.");
     if (storageLocked && !replace) throw Error("Saved data is damaged. Restore a valid backup to replace it.");
     const raw = JSON.stringify(next);
     if (new TextEncoder().encode(raw).length > backupLimit) throw Error("The local data limit was reached.");
     if (raw !== currentRaw) {
-      if (goodRaw) localStorage.setItem(recoveryKey, goodRaw);
+      if (goodRaw && localStorage.getItem(recoveryKey) !== goodRaw) localStorage.setItem(recoveryKey, goodRaw);
+      if (localStorage.getItem(storageKey) !== currentRaw) {
+        throw Error("Another tab changed the saved data. Reload before saving.");
+      }
       localStorage.setItem(storageKey, raw);
     }
     currentRaw = goodRaw = raw;
@@ -63,9 +67,14 @@ try {
   currentRaw = localStorage.getItem(storageKey);
   if (currentRaw) {
     const saved = JSON.parse(currentRaw);
-    state = verifyState(saved, builtins, validate);
-    goodRaw = currentRaw;
-    if (saved.version !== state.version) queueSave();
+    if (Number.isInteger(saved?.version) && saved.version > saveVersion) {
+      newerSave = true;
+      feedback("notice","This save was created by a newer Studio. Open that version to continue. The original data is still intact.","error");
+    } else {
+      state = verifyState(saved,builtins,validate);
+      goodRaw = currentRaw;
+      if (saved.version !== state.version) queueSave();
+    }
   }
 } catch {
   storageLocked = true;
@@ -208,6 +217,7 @@ function allPuzzles() { return [...builtins, ...state.custom.map(entry => ({...e
 function go(page, id) { location.hash = id !== undefined ? page + "/" + id : page; }
 function paintLibrary() {
   const query = $("search").value.trim().toLowerCase(), size = $("dimension").value, category = $("category").value;
+  const difficulty = $("difficulty-filter").value;
   const knownSizes = ["5 × 5", "10 × 10", "15 × 15", "20 × 20"];
   $("builtins").replaceChildren();
   $("custom").replaceChildren();
@@ -215,7 +225,8 @@ function paintLibrary() {
   for (const entry of entries) {
     const dim = dimensions(entry.puzzle);
     const favorite = state.favorites.includes(entry.id);
-    if (query && ![entry.name, entry.description, entry.category].some(v => v.toLowerCase().includes(query))) continue;
+    if (query && ![entry.name,entry.description,entry.category,...(entry.tags ?? [])].some(v=>v.toLowerCase().includes(query))) continue;
+    if (difficulty && (entry.difficulty ?? entry.workload?.split(" · ")[0] ?? "Unrated") !== difficulty) continue;
     if (category && !(category === "Custom" ? entry.custom : entry.category === category)) continue;
     if (size && (size === "other" ? knownSizes.includes(dim) : size !== dim)) continue;
     if ($("favorites-only").checked && !favorite) continue;
@@ -253,6 +264,7 @@ function paintLibrary() {
     }
     card.append(head, element("h4", entry.name), element("p", `${dim} · ${entry.category}${activity}`, "meta"),
       ...[entry.workload ?? entry.difficulty, entry.description].filter(Boolean).map(text => element("p", text)), actions);
+    if (entry.tags?.length) card.insertBefore(element("p",entry.tags.map(tag=>"#"+tag).join(" "),"meta"),actions);
     $(entry.custom ? "custom" : "builtins").append(card);
   }
   for (const [id, empty] of [["builtins", "No built-in puzzle matches."], ["custom", "No matching custom puzzles."]]) {
@@ -269,10 +281,78 @@ function paintLibrary() {
   $("resume").onclick = () => go("play", last);
 }
 
-function grid(container, width, height, clues, onMark) {
+function bindStroke(container, cells, width, controls) {
+  let stroke, suppressClick = false;
+  const cellIndex = new Map();
+  const cancel = () => {
+    const previous = stroke;
+    stroke = null;
+    for (const index of previous?.indices ?? []) cells[index].removeAttribute("data-stroke");
+    return previous;
+  };
+  function sample(index) {
+    if (index === undefined || !stroke) return;
+    const x = index % width, y = Math.floor(index / width);
+    const fromX = stroke.last % width, fromY = Math.floor(stroke.last / width);
+    const steps = Math.max(1, Math.abs(x-fromX), Math.abs(y-fromY));
+    for (let step=0; step<=steps; step++) {
+      const col = Math.round(fromX + (x-fromX)*step/steps);
+      const row = Math.round(fromY + (y-fromY)*step/steps);
+      const cell = row*width + col;
+      stroke.indices.add(cell);
+      cells[cell].dataset.stroke = String(stroke.value);
+    }
+    stroke.last = index;
+  }
+  container.onpointerdown = event => {
+    suppressClick = false;
+    const index = cellIndex.get(event.target.closest(".cell"));
+    const direct = event.pointerType !== "touch" || controls.touch.checked;
+    if (!direct || !event.isPrimary || ![0,2].includes(event.button) || index === undefined) return;
+    const value = controls.value(index, event.button === 2 ? 0 : null);
+    if (value === undefined) return;
+    event.preventDefault();
+    cells[index].focus({preventScroll:true});
+    stroke = {pointer:event.pointerId,last:index,indices:new Set(),value};
+    suppressClick = true;
+    container.setPointerCapture(event.pointerId);
+    sample(index);
+  };
+  container.onpointermove = event => {
+    if (stroke?.pointer === event.pointerId) {
+      sample(cellIndex.get(document.elementFromPoint(event.clientX,event.clientY)?.closest(".cell")));
+    }
+  };
+  container.onpointerup = event => {
+    if (stroke?.pointer !== event.pointerId) return;
+    container.onpointermove(event);
+    const ended = cancel();
+    controls.commit([...ended.indices],ended.value);
+  };
+  container.onpointercancel = event => {
+    if (stroke?.pointer === event.pointerId) cancel();
+  };
+  container.onlostpointercapture = event => {
+    // Mouse pointers reuse their ID. A delayed loss from an earlier stroke can arrive after recapture.
+    if (stroke?.pointer === event.pointerId && !container.hasPointerCapture(event.pointerId)) cancel();
+  };
+  container.oncontextmenu = event => event.preventDefault();
+  container.onclick = event => {
+    if (suppressClick && event.detail > 0) event.preventDefault();
+    suppressClick = false;
+  };
+  return {
+    register: (node,index) => cellIndex.set(node,index),
+    handlesTouch: () => controls.touch.checked,
+    handledClick: event => suppressClick && event.detail > 0
+  };
+}
+
+function grid(container, width, height, clues, onMark, strokeControls) {
   container.replaceChildren();
   container.style.gridTemplateColumns = (clues ? "max-content " : "") + `repeat(${width},var(--cell))`;
   const cells = [], rowLabels = [], colLabels = [];
+  const stroke = strokeControls ? bindStroke(container,cells,width,strokeControls) : null;
   function clue(line, kind) {
     const span = element("span", line.length ? line.join(kind === "row" ? " " : "\n") : "0", "clue " + kind);
     container.append(span);
@@ -286,11 +366,8 @@ function grid(container, width, height, clues, onMark) {
     rowLabels.forEach((node, i) => node.classList.toggle("active-line", i === Math.floor(index / width)));
     colLabels.forEach((node, i) => node.classList.toggle("active-line", i === index % width));
   }
-  function focus(index) {
-    if (!cells[index]) return;
-    for (const [i, cell] of cells.entries()) cell.tabIndex = Number(index === i) - 1;
-    cells[index].focus();
-  }
+  let tabStop=0;
+  function focus(index) { cells[index]?.focus(); }
   for (let row = 0; row < height; row++) {
     if (clues) rowLabels.push(clue(clues.rows[row], "row"));
     for (let col = 0; col < width; col++) {
@@ -301,9 +378,9 @@ function grid(container, width, height, clues, onMark) {
         let press, longPress = false;
         function cancelPress() { clearTimeout(press?.timer); press = null; }
         node.onpointerdown = event => {
-          if (event.pointerType !== "touch") return;
           cancelPress();
           longPress = false;
+          if (event.pointerType !== "touch" || stroke?.handlesTouch()) return;
           const {clientX:x, clientY:y} = event;
           press = {x,y,timer:setTimeout(() => {
             longPress = true;
@@ -315,17 +392,26 @@ function grid(container, width, height, clues, onMark) {
         };
         node.onpointercancel = node.onpointerup = cancelPress;
         node.onclick = event => {
-          if ((event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents) && longPress) {
+          if (stroke?.handledClick(event)) return;
+          if (longPress && event.detail > 0) {
             longPress = false;
             return;
           }
           onMark(index, null);
         };
         node.tabIndex = index ? -1 : 0;
-        node.onfocus = () => highlight(index);
+        node.onfocus = () => {
+          if (index !== tabStop) {
+            cells[tabStop].tabIndex = -1;
+            node.tabIndex = 0;
+            tabStop = index;
+          }
+          highlight(index);
+        };
         node.onpointerenter = () => highlight(index);
         node.oncontextmenu = event => {
           event.preventDefault();
+          if (press || longPress || (strokeControls && event.isTrusted && event.button === 2)) return;
           if (event.pointerType !== "touch" && !event.sourceCapabilities?.firesTouchEvents) onMark(index, 0);
         };
         node.onkeydown = event => {
@@ -340,6 +426,7 @@ function grid(container, width, height, clues, onMark) {
           }
         };
       }
+      stroke?.register(node,index);
       cells.push(node);
       container.append(node);
     }
@@ -406,7 +493,7 @@ function resetGame(entry, solution, saved) {
     ...(saved ? unpackHistory(saved) : {undo:[],redo:[]}), flag:-1, hinted:-1, reveal:false, preview:null, done:false};
   $("steps").replaceChildren();
   $("metrics").textContent = stats(entry.puzzle);
-  gameGrid = grid($("board"), entry.puzzle.cols.length, entry.puzzle.rows.length, entry.puzzle, playMark);
+  gameGrid = grid($("board"), entry.puzzle.cols.length, entry.puzzle.rows.length, entry.puzzle, playMark, {touch:$("play-drag"),value:playValue,commit:markMany});
   resume();
   renderGame();
   completeGame();
@@ -466,26 +553,34 @@ function completeGame() {
   $("open-result").onclick = () => go("result", state.records.length - 1);
   return true;
 }
-function makeMove(index, value, hint = false) {
-  if (!game || game.done || game.paused || game.preview || game.marks[index] === value) return;
+function markMany(indices, value, hint = false) {
+  if (!game || game.done || game.paused || game.preview) return;
+  const changed = indices.filter(index => game.marks[index] !== value);
+  if (!changed.length) return;
   remember(game.undo, game.marks);
   game.redo = [];
   game.marks = game.marks.slice();
-  game.marks[index] = value;
   game.flag = game.hinted = -1;
-  const wrong = !hint && value !== -1 && value !== game.solution[index];
-  if (wrong) { game.errors++; game.flag = index; }
-  if (hint) { game.hints++; game.hinted = index; }
+  for (const index of changed) {
+    game.marks[index] = value;
+    if (!hint && value !== -1 && value !== game.solution[index]) {
+      game.errors++;
+      game.flag = index;
+    }
+  }
+  const wrong = game.flag !== -1;
+  if (hint) { game.hints++; game.hinted = changed[0]; }
   renderGame();
   if (completeGame()) return;
   feedback("status", wrong && state.settings.errors ? "That mark conflicts with the solution." : hint ? "One cell revealed. The highlighted cell now matches the solution." : "", wrong && state.settings.errors ? "error" : "");
   saveProgress();
 }
-function playMark(index, force) {
+function playValue(index, force) {
   if (!game || game.done || game.paused || game.preview) return;
   const mark = force ?? tool;
-  makeMove(index, game.marks[index] === mark ? -1 : mark);
+  return game.marks[index] === mark ? -1 : mark;
 }
+function playMark(index,force) { markMany([index],playValue(index,force)); }
 async function startGame(entry, epoch) {
   $("board").replaceChildren();
   for (const id of ["pause-game","finish-summary","paused-cover","open-result"]) $(id).hidden = true;
@@ -540,7 +635,7 @@ $("hint").onclick = () => {
   let index = game.marks.findIndex((value, i) => value !== -1 && value !== game.solution[i]);
   if (index < 0) index = game.marks.indexOf(-1);
   if (index >= 0) {
-    makeMove(index, game.solution[index], true);
+    markMany([index], game.solution[index], true);
     gameGrid.focus(index);
   }
 };
@@ -599,17 +694,71 @@ function setDrawing(width, height, entry, solution, key, history = {undo:[], red
   $("height").value = height;
   $("puzzle-name").value = entry?.name ?? "";
   $("description").value = entry?.description ?? "";
-  drawGrid = grid($("drawing"), width, height, null, (index, mark) => {
-    remember(drawing.undo, drawing.marks);
-    drawing.redo = [];
-    drawing.marks = drawing.marks.slice();
-    drawing.marks[index] = mark === 0 || drawing.marks[index] === 1 ? -1 : 1;
-    invalidateDrawing();
-    captureDraft();
-  });
+  const value = (index,force) => force === 0 || $("draw-erase").checked || drawing.marks[index] === 1 ? -1 : 1;
+  const commit = (indices,mark) => {
+    const next = drawing.marks.slice();
+    for (const index of indices) next[index] = mark;
+    changeDrawing(next);
+  };
+  drawGrid = grid($("drawing"),width,height,null,(index,force)=>commit([index],value(index,force)),
+    {touch:$("draw-drag"),value,commit});
   invalidateDrawing();
   feedback("create-status", "Fill the canvas, then preview the clues.");
 }
+function changeDrawing(next) {
+  if (next.every((value,index)=>value === drawing.marks[index])) return;
+  remember(drawing.undo,drawing.marks);
+  drawing.redo = [];
+  const hadPreview = Boolean(drawing.puzzle);
+  drawing.marks = next;
+  invalidateDrawing();
+  if (hadPreview) previewDrawing();
+  captureDraft();
+}
+for (const [id, board] of [["play-drag","board"],["draw-drag","drawing"]]) {
+  $(id).onchange = () => $(board).classList.toggle("touch-draw",$(id).checked);
+}
+$("draw-transform").onchange = event => {
+  const action = event.target.value;
+  event.target.value = "";
+  const {width,height,marks} = drawing;
+  const transforms = {
+    mirror: i => marks[Math.floor(i/width)*width + width-1-i%width],
+    rotate: i => marks[width*height-1-i],
+    invert: i => marks[i] === 1 ? -1 : 1,
+    clear: () => -1
+  };
+  if (Object.hasOwn(transforms,action)) changeDrawing(marks.map((_,i)=>transforms[action](i)));
+};
+
+function copyDrawing(width,height,resize) {
+  if (Object.keys(state.drafts).length + (drawing.key ? 1 : 2) > draftLimit) {
+    feedback("create-status","Clear a draft before creating another copy.","error");
+    return;
+  }
+  captureDraft();
+  const entry = {...drawing.extras,name:(( $("puzzle-name").value || "Untitled").slice(0,73)+" (copy)"),
+    description:$("description").value};
+  const {width:oldWidth,height:oldHeight,marks} = drawing;
+  const next = Array.from({length:width*height},(_,i)=>{
+    const row=Math.floor(i/width), col=i%width;
+    return row<oldHeight && col<oldWidth ? marks[row*oldWidth+col] : -1;
+  });
+  setDrawing(width,height,entry,next);
+  previewDrawing();
+  captureDraft();
+  feedback("create-status",resize ? "Resized copy saved as a draft. The original is preserved." : "A separate draft copy is ready.");
+}
+$("draw-copy").onclick = () => copyDrawing(drawing.width,drawing.height,false);
+$("draw-resize").onclick = () => {
+  const width=$("width").valueAsNumber, height=$("height").valueAsNumber;
+  if (![width,height].every(n=>Number.isInteger(n) && n>=1 && n<=30)) {
+    feedback("create-status","Choose dimensions from 1 to 30.","error");
+    return;
+  }
+  copyDrawing(width,height,true);
+};
+
 function listDrafts() {
   const options = Object.entries(state.drafts).reverse().map(([key,draft]) => {
     const option = element("option", draft.name || "Untitled draft");
@@ -667,12 +816,14 @@ function drawControls() {
   $("draw-undo").disabled = !drawing.undo.length;
   $("draw-redo").disabled = !drawing.redo.length;
   $("save-custom").disabled = drawing.busy || drawing.report?.status !== "Unique";
+  $("draw-play").hidden = $("draw-share").hidden = !drawing.savedId;
   $("export-custom").disabled = drawing.busy || !drawing.puzzle;
   $("verify").disabled = drawing.busy;
   $("generate").disabled = drawing.busy;
 }
 function invalidateDrawing() {
   drawing.revision++;
+  drawing.savedId = null;
   drawing.report = drawing.puzzle = null;
   drawing.busy = false;
   $("preview-section").hidden = true;
@@ -745,6 +896,7 @@ $("save-custom").onclick = () => {
   if (drawing.report?.status !== "Unique") return;
   const entry = draftEntry();
   const old = state.custom.find(item => item.id === entry.id);
+  const next = structuredClone(state);
   if (!old && state.custom.length >= puzzleLimit) {
     feedback("create-status", "The custom library is full. Export and remove a puzzle first.", "error");
     return;
@@ -752,15 +904,28 @@ $("save-custom").onclick = () => {
   entry.id ??= "custom-" + crypto.randomUUID();
   if (old && JSON.stringify(old.puzzle) !== JSON.stringify(entry.puzzle)) {
     if (state.progress[entry.id] && !confirm("Changing the clues clears saved progress for this puzzle. Continue?")) return;
-    delete state.progress[entry.id];
-    delete state.best[entry.id];
+    delete next.progress[entry.id];
+    delete next.best[entry.id];
   }
-  state.custom = [...state.custom.filter(item => item.id !== entry.id), entry];
-  recordCreation(state.journey,entry.id,entry.source === "image");
-  drawing.id = entry.id;
-  captureDraft();
-  if (store()) feedback("create-status", `Saved “${entry.name}” in My puzzles.`, "success");
+  const duplicate = state.custom.find(item=>item.id!==entry.id &&
+    JSON.stringify(item.puzzle)===JSON.stringify(entry.puzzle));
+  next.custom = [...next.custom.filter(item=>item.id!==entry.id),entry];
+  recordCreation(next.journey,entry.id,entry.source==="image");
+  if (next.drafts[drawing.key]) Object.assign(next.drafts[drawing.key],
+    {id:entry.id,name:entry.name,description:entry.description});
+  if (store(next)) {
+    state=next;
+    drawing.id=entry.id;
+    drawing.savedId = entry.id;
+    listDrafts();
+    drawControls();
+    feedback("create-status", `Saved “${entry.name}” in My puzzles.` +
+      (duplicate ? ` Shares the same clues as “${duplicate.name}”.` : ""), "success");
+  }
 };
+
+$("draw-play").onclick = () => { if (drawing.savedId) go("play",drawing.savedId); };
+$("draw-share").onclick = () => { if (drawing.savedId) go("share",drawing.savedId); };
 
 function metadata(source) {
   const input = JSON.parse(source);
@@ -851,7 +1016,10 @@ function applyTheme() {
   }
 }
 $("theme").onchange = () => { state.settings.theme = $("theme").value; store(); applyTheme(); };
-$("backup").onclick = () => download("moonpicross-backup.json", state);
+$("backup").onclick = () => {
+  if (newerSave) download("moonpicross-newer-save.json",JSON.parse(currentRaw));
+  else download("moonpicross-backup.json",state);
+};
 $("restore").onchange = async event => {
   const request = ++backupRequest;
   const file = event.target.files[0];
@@ -961,7 +1129,7 @@ function routePage() {
   else if (next === "records") { renderProfile(); renderRecords(); }
   else if (next === "library") paintLibrary();
 }
-for (const id of ["search","dimension","category","favorites-only"]) $(id).oninput = paintLibrary;
+for (const id of ["search","dimension","category","difficulty-filter","favorites-only"]) $(id).oninput = paintLibrary;
 $("sample").onclick = () => go("play", "diamond");
 window.addEventListener("hashchange", routePage);
 document.addEventListener("visibilitychange", () => {

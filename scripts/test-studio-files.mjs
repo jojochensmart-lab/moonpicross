@@ -154,11 +154,53 @@ try {
   await evaluate('document.querySelector("#dimension").dispatchEvent(new Event("input"))');
   await count("#builtins .card", 15);
   await has("#builtins", "Hourglass");
+  await fill("difficulty-filter","Starter");
+  await evaluate('document.getElementById("difficulty-filter").dispatchEvent(new Event("input"))');
+  await count("#builtins .card",0);
+  await fill("difficulty-filter","");
+  await evaluate('document.getElementById("difficulty-filter").dispatchEvent(new Event("input"))');
   await fill("dimension", "");
   await evaluate('document.querySelector("#dimension").dispatchEvent(new Event("input"))');
 
   await click("#sample");
   await count("#board .cell", 25);
+  const cellAt = async (selector, index) => evaluate(`(() => {
+    const cell = document.querySelectorAll(${JSON.stringify(selector)})[${index}];
+    cell.scrollIntoView({block:"nearest",inline:"nearest"});
+    const rect=cell.getBoundingClientRect();
+    return {x:Math.floor(rect.x+rect.width/2),y:Math.floor(rect.y+rect.height/2)};
+  })()`);
+  async function mouseStroke(selector,start,end,button="left") {
+    const from=await cellAt(selector,start), to=await cellAt(selector,end);
+    await send("Input.dispatchMouseEvent",{type:"mousePressed",...from,button,clickCount:1});
+    await send("Input.dispatchMouseEvent",{type:"mouseMoved",...to,buttons:button==="left"?1:2});
+    await send("Input.dispatchMouseEvent",{type:"mouseReleased",...to,button,clickCount:1});
+  }
+  await mouseStroke("#board .cell",0,3);
+  await count("#board .cell.black",4);
+  await click("#undo");
+  await count("#board .cell.black",0);
+  await click("#redo");
+  await count("#board .cell.black",4);
+  await mouseStroke("#board .cell",5,8,"right");
+  await count("#board .cell.white",4);
+  await click("#undo");
+  await count("#board .cell.white",0);
+  await send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
+  await click("#play-drag");
+  const touchStart=await cellAt("#board .cell",10);
+  const touchEnd=await cellAt("#board .cell",13);
+  await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[touchStart]});
+  await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[touchEnd]});
+  await send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+  await count("#board .cell.black",8);
+  await click("#undo");
+  await count("#board .cell.black",4);
+  await click("#play-drag");
+  await send("Emulation.setTouchEmulationEnabled",{enabled:false});
+  await confirmClick("#reset");
+  await count("#board .cell.black",0);
+
   await indexBoard();
   for (let i = 0; i < 25; i++) await mark(i);
   assert.notEqual(await evaluate("document.querySelector('#status').classList.contains('success')"), true,
@@ -226,6 +268,10 @@ try {
   await count("#drawing .cell", 6);
   await click("#drawing button:nth-child(1)");
   await click("#drawing button:nth-child(2)");
+  await fill("draw-transform","mirror");
+  await evaluate('document.getElementById("draw-transform").dispatchEvent(new Event("change"))');
+  assert.equal(await evaluate("drawing.marks.join(',')"),"-1,1,1,-1,-1,-1");
+  await click("#draw-undo");
   await click("#draw-undo");
   await send("Page.reload");
   await has("#create-status", "Draft restored");
@@ -243,6 +289,7 @@ try {
   await fill("puzzle-name", "Test Rectangle");
   await click("#save-custom");
   await has("#create-status", "Saved");
+  assert.equal(await evaluate('document.getElementById("draw-share").hidden'),false);
   await click("#export-custom");
   const exported = join(downloads, "test-rectangle.json");
   const content = JSON.parse(await waitFor(() => readFile(exported, "utf8")));
@@ -442,6 +489,10 @@ try {
     await waitFor(() => evaluate(`photoSeedName === ${JSON.stringify(filename.split(".")[0])} && !!photoPuzzle`), "photo decoded");
     await count("#photo-board .cell.black",13);
   }
+  await click("#photo-average");
+  await has("#photo-crop-info","area averaging");
+  await count("#photo-board .cell.black",13);
+  await click("#photo-average");
   await change("photo-threshold","40");
   await count("#photo-board .cell.black",0);
   await change("photo-threshold","128");
@@ -618,6 +669,14 @@ try {
   await evaluate('shareQR("A".repeat(1601))');
   await has("#qr-status","Use the full text code.");
 
+  await go("library");
+  await count("#builtins .card",40);
+  await fill("search","classic");
+  await evaluate('document.getElementById("search").dispatchEvent(new Event("input"))');
+  await count("#custom .card",1);
+  await has("#custom","#classic");
+  await fill("search","");
+  await evaluate('document.getElementById("search").dispatchEvent(new Event("input"))');
   await go("daily");
   await waitFor(()=>evaluate('!document.querySelector("#daily-page").hidden'));
   const today=await evaluate("dailyToday()");
@@ -737,7 +796,52 @@ try {
   await has("#notice","Backup is valid");
   await click("#apply-backup");
   await has("#notice","Backup restored");
-  await waitFor(()=>evaluate('Object.keys(state.daily.records).length===2'));
+  await waitFor(()=>evaluate('document.readyState === "complete" && typeof state !== "undefined" && Object.keys(state.daily.records).length===2'));
+  const actualSave = await evaluate('localStorage.getItem("moonpicross-studio-v1")');
+  await chooseFile(modernBackup,"#restore");
+  await has("#notice","Backup is valid");
+  await evaluate(`(() => {
+    const write = Storage.prototype.setItem;
+    window.restoreStorageWriter = () => { Storage.prototype.setItem = write; };
+    Storage.prototype.setItem = function(key,value) {
+      if (key === "moonpicross-studio-v1") throw new DOMException("simulated quota","QuotaExceededError");
+      return write.call(this,key,value);
+    };
+  })()`);
+  // Make the restore perform a real write, rather than a no-op byte-for-byte replacement.
+  const changedBackup=join(folder,"quota-restore.json");
+  const otherTheme=JSON.parse(actualSave).settings.theme==="dark" ? "light" : "dark";
+  await writeFile(changedBackup,JSON.stringify({...sharedBackup,settings:{...sharedBackup.settings,theme:otherTheme}}));
+  await evaluate('feedback("notice","")');
+  await chooseFile(changedBackup,"#restore");
+  await has("#notice","Backup is valid");
+  await click("#apply-backup");
+  await has("#notice","simulated quota");
+  assert.equal(await evaluate('localStorage.getItem("moonpicross-studio-v1")'),actualSave);
+  await evaluate("restoreStorageWriter()");
+  const future = JSON.stringify({...sharedBackup,version:999});
+  await evaluate("localStorage.setItem("+JSON.stringify(key)+","+JSON.stringify(future)+")");
+  await send("Page.reload");
+  await has("#notice","newer Studio");
+  await chooseFile(modernBackup,"#restore");
+  await has("#notice","Backup is valid");
+  await click("#apply-backup");
+  await has("#notice","Autosave failed");
+  assert.equal(await evaluate('localStorage.getItem("moonpicross-studio-v1")'),future);
+  await evaluate("localStorage.setItem("+JSON.stringify(key)+","+JSON.stringify(actualSave)+")");
+  await send("Page.reload");
+  await waitFor(()=>evaluate('document.readyState === "complete" && typeof state !== "undefined" && Object.keys(state.daily.records).length===2'));
+  await go("create");
+  await waitFor(()=>evaluate('!document.querySelector("#create-page").hidden && Boolean(drawing)'));
+  await click("#draw-copy");
+  await has("#create-status","separate draft copy");
+  const savedOriginal=await evaluate("drawing.key");
+  await fill("width","7");
+  await fill("height","9");
+  await click("#draw-resize");
+  await has("#create-status","Resized copy");
+  await count("#drawing .cell",63);
+  assert.equal(await evaluate(`Object.hasOwn(state.drafts,${JSON.stringify(savedOriginal)})`),true);
   const routes=await evaluate('Array.from(document.querySelectorAll("nav [data-route]"), link=>link.dataset.route)');
   assert.equal(new Set(routes).size,routes.length);
   for (const name of routes) {
@@ -757,9 +861,17 @@ try {
       // A stalled or already disconnected browser falls back to terminating our child.
     }
   }
-  if (browser.exitCode === null && browser.signalCode === null) browser.kill();
+  if (browser.exitCode === null && browser.signalCode === null) {
+    const exit = once(browser, "exit", {signal: AbortSignal.timeout(5000)});
+    browser.kill();
+    try {
+      await exit;
+    } catch (error) {
+      if (passed) throw error;
+    }
+  }
   socket?.close();
-  if (passed && (browser.exitCode !== null || browser.signalCode !== null)) {
+  if (passed) {
     let dom="";
     const check=spawn(edge,[...runnerFlags,"--headless=new","--no-first-run","--disable-background-networking",
       "--dump-dom","--user-data-dir="+profile,pathToFileURL(resolve("studio/index.html")).href+"#daily-records"],

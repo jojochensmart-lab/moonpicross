@@ -58,6 +58,9 @@ async function decodeShare(text) {
   if (packed.length > shareJSONMax || shareBase64(packed) !== match[2]) throw Error("Invalid or oversized payload.");
   if (await shareDigest(packed) !== match[3]) throw Error("Share checksum mismatch.");
   const version = Number(match[1]);
+  if (version === 2 && typeof DecompressionStream !== "function") {
+    throw Error("This browser needs an update to open compressed MP2 share codes.");
+  }
   let data;
   try {
     const bytes = version === 2 ? await shareTransform(packed,new DecompressionStream("deflate"),shareJSONMax) : packed;
@@ -162,7 +165,7 @@ $("build-share").onclick = async () => {
   feedback("share-status","Verifying puzzle with MoonBit…");
   try {
     if ((await analyze(entry.puzzle)).status!=="Unique") throw Error("Only verified unique puzzles can be shared.");
-    const code=await encodeShare(entry);
+    const code=await encodeShare(entry, typeof CompressionStream === "function" ? 2 : 1);
     if (revision!==shareRevision) return;
     $("share-output").value=code;
     $("copy-share").disabled=$("download-card").disabled=false;
@@ -179,7 +182,9 @@ $("copy-share").onclick = async () => {
     await navigator.clipboard.writeText(field.value);
     feedback("share-status","Share code copied.","success");
   } catch {
-    if (document.execCommand("copy")) feedback("share-status","Share code copied.","success");
+    let copied=false;
+    try { copied=document.execCommand("copy"); } catch { /* Use the selected text. */ }
+    if (copied) feedback("share-status","Share code copied.","success");
     else feedback("share-status","Code selected. Use your browser’s Copy command.");
   }
 };

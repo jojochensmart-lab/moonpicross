@@ -4,7 +4,7 @@ MoonPicross is a MoonBit library for solving, generating and verifying black-and
 
 [Published online demo](https://jojochensmart-lab.github.io/moonpicross/) · [Historical offline release](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v0.1.0) · [GitHub](https://github.com/jojochensmart-lab/moonpicross) · [Mooncakes](https://mooncakes.io/docs/jojochensmart-lab/moonpicross)
 
-This branch contains the **v1.0.0 candidate** for both Studio and the MoonBit core. Use the two local candidate ZIPs to try it. The links above refer to existing published resources.
+This branch continues Studio development from the published v1.0.0. The MoonBit core API and version are unchanged. [Download the v1.0.0 Studio and core ZIPs](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v1.0.0).
 
 ## Install the core
 
@@ -14,7 +14,7 @@ For the published v0.1.0 library, add the versioned dependency:
 moon add jojochensmart-lab/moonpicross@0.1.0
 ~~~
 
-For the v1.0.0 candidate, extract the core ZIP into a directory called `library` next to your existing `consumer` MoonBit module. Create the following files in the shared parent and the consumer. Adjust the member paths if your folders have different names.
+For the v1.0.0 GitHub core ZIP, extract the core ZIP into a directory called `library` next to your existing `consumer` MoonBit module. Create the following files in the shared parent and the consumer. Adjust the member paths if your folders have different names.
 
 `moon.work` in the shared parent
 
@@ -60,7 +60,7 @@ Put the example in an executable package. The [solve example](examples/solve/mai
 
 To build from source, run `node scripts/build-studio.mjs`. Open `studio/index.html` once the build finishes.
 
-Choose a puzzle from the library. Mark every black and empty square to finish. Use the Fill and Mark empty tools on touch screens, or arrows, Space and X from the keyboard. The timer pauses while the board is hidden or you are viewing a solution preview. Progress, records, favorites and settings are kept in this browser. Export a backup from Settings before switching browsers or clearing site data.
+Choose a puzzle from the library. Mark every black and empty square to finish. In this development build, drag to mark multiple squares in one undo step. On touchscreens, use Touch draw mode to paint without scrolling, then disable it to pan the grid. Use the Fill and Mark empty tools on touch screens, or arrows, Space and X from the keyboard. The timer pauses while the board is hidden or you are viewing a solution preview. Progress, records, favorites and settings are kept in this browser. Export a backup from Settings before switching browsers or clearing site data.
 
 In Create, draw a picture on a rectangular canvas, preview the clues and check uniqueness before saving it to My puzzles. The workbench can also load version 1 puzzle JSON or generate a puzzle from a seed. Solver statistics describe algorithm complexity. Personal performance is available in Profile.
 
@@ -80,6 +80,13 @@ Studio also converts local PNG, JPEG and WebP files to puzzles. Open Image for c
 
 Use Share to create a text code, QR image or puzzle card. The Daily page provides the same puzzle for each UTC date and keeps a separate personal record.
 
+### Troubleshooting and phone checks
+
+- If the board will not scroll while drawing, switch off **Touch draw mode** and pan inside the board. Use the cell-size slider if clues or cells are too large.
+- If a puzzle says **Multiple solutions** or **Budget**, adjust the drawing, crop or threshold and verify again. Studio saves a new puzzle only after a unique solution is proven.
+- If a backup is rejected, the existing save is preserved. If Studio says the data requires a newer version, use **Download backup** to copy the original and continue in that version.
+- On a phone, check scroll and drawing in both orientations, long press with touch drawing off, file import and export, QR image import, and restoring a backup after reopening the browser. Test all of these directly in Android Chrome and iOS Safari before claiming device support.
+
 ## Build and verify from source
 
 ~~~sh
@@ -95,7 +102,7 @@ node scripts/build-studio.mjs
 node scripts/test-studio.mjs
 ~~~
 
-For an offline source build, open studio/index.html after building. The core is in core/, the JavaScript boundary is in webapi/, and the static site is in studio/. [GitHub CI](https://github.com/jojochensmart-lab/moonpicross/actions/workflows/ci.yml) includes Windows Native as well as JS and Wasm GC.
+For an offline source build, open studio/index.html after building. To create a local Studio ZIP and SHA256 manifest, run `python scripts/reconcile-release.py studio _build/studio-preview` with an unused destination. Run `node scripts/test-studio.mjs --survey` to include a fixed-seed sample of solve times, search nodes and generation outcomes. The core is in core/, the JavaScript boundary is in webapi/, and the static site is in studio/. [GitHub CI](https://github.com/jojochensmart-lab/moonpicross/actions/workflows/ci.yml) includes Windows Native as well as JS and Wasm GC.
 
 Studio creates and imports boards up to 30×30, and the seeded generator accepts 5–20 rows and columns. A Budget result leaves the solution count unresolved. Generation can exhaust its attempt limit. Browser storage belongs to the current profile and page location.
 

@@ -8,8 +8,9 @@ const packMarks = marks => marks.map(mark => mark + 1).join("");
 const unpackMarks = packed => Array.from(packed, digit => Number(digit) - 1);
 const packHistory = model => ({undo:model.undo.map(packMarks), redo:model.redo.map(packMarks)});
 const unpackHistory = model => ({undo:model.undo.map(unpackMarks), redo:model.redo.map(unpackMarks)});
+const saveVersion = 4;
 const maxTime = 365 * 24 * 60 * 60 * 1000;
-const freshState = () => ({version: 4, daily:freshDaily(), drafts: {}, journey:freshJourney(), settings: {theme:"light", errors:true}, best:{}, custom: [], progress: {},
+const freshState = () => ({version: saveVersion, daily:freshDaily(), drafts: {}, journey:freshJourney(), settings: {theme:"light", errors:true}, best:{}, custom: [], progress: {},
   favorites: [], recent: [], records: [], completed: []});
 
 function isBetterScore(candidate, best) {
@@ -173,7 +174,7 @@ function verifyState(data, builtins, validate) {
     require(journey.images.every(id=>created.has(id)) && [...Object.keys(levels),...journey.recent].every(id=>finished.has(id)));
   }
   const daily=freshDaily();
-  if (data.version===4) {
+  if (data.version===saveVersion) {
     require(object(data.daily) && object(data.daily.progress) && object(data.daily.records));
     for (const [date,draft] of Object.entries(data.daily.progress)) {
       require(dailyDate(date)!==null);
@@ -192,7 +193,7 @@ function verifyState(data, builtins, validate) {
       daily.records[date]={first,best,attempts:record.attempts,clean:record.clean,hints:record.hints};
     }
   }
-  return {version:4, drafts, journey, daily, settings:{theme:settings.theme, errors:settings.errors ?? true,
+  return {version:saveVersion, drafts, journey, daily, settings:{theme:settings.theme, errors:settings.errors ?? true,
     zoom:settings.zoom, "draw-zoom":settings["draw-zoom"]}, best, custom, progress,
     favorites:ids(data.favorites), recent:ids(data.recent), completed:ids(data.completed), records};
 }

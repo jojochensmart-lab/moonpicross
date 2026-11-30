@@ -38,11 +38,13 @@
     <div class="section-title">
       <h2>Puzzles</h2>
       <div class="filters">
-        <label for="search">Search</label><input id="search" type="search" placeholder="Puzzle name">
+        <label for="search">Search</label><input id="search" type="search" placeholder="Name or tag">
         <label for="dimension">Size</label>
         <select id="dimension"><option value="">All sizes</option><option>5 × 5</option><option>10 × 10</option><option>15 × 15</option><option>20 × 20</option><option value="other">Other sizes</option></select>
         <label for="category">Category</label>
         <select id="category"><option value="">All categories</option><option>Shapes</option><option>Symbols</option><option>Animals</option><option>Plants</option><option>Landscapes</option><option>Objects</option><option>Custom</option></select>
+        <label for="difficulty-filter">Board difficulty</label>
+        <select id="difficulty-filter"><option value="">All levels</option><option>Starter</option><option>Standard</option><option>Advanced</option><option>Challenge</option><option>Unrated</option></select>
         <label class="check"><input type="checkbox" id="favorites-only"> Favorites</label>
       </div>
     </div>
@@ -67,13 +69,14 @@
           <button id="undo">Undo</button><button id="redo">Redo</button>
           <button id="hint">Hint</button><button id="check">Check marks</button>
         </div>
+        <label><input id="play-drag" type="checkbox"> Touch draw mode</label>
         <label for="zoom">Cell size</label> <input id="zoom" type="range" min="18" max="44" value="30">
         <p id="paused-cover" hidden>Game paused. Select Continue to show the board and resume the timer.</p>
         <div id="board-shell"><div id="board" aria-label="Nonogram board"></div></div>
         <p id="status" class="status" role="status"></p>
         <p id="finish-summary" hidden></p>
         <button id="open-result" hidden>View result</button>
-        <p id="controls" class="muted">Arrow keys move. Space marks with the selected tool. X, right-click or touch and hold marks an empty cell. Ctrl/⌘+Z undoes and Ctrl/⌘+Shift+Z redoes.</p>
+        <p id="controls" class="muted">Drag to mark several cells in one undo step. On touchscreens, switch on Touch draw mode to paint, or switch it off to scroll. Use arrows to move, Space to mark and X to mark empty.</p>
       </div>
       <aside class="surface side-panel">
         <h2>This game</h2><dl id="game-tallies"></dl>
@@ -95,12 +98,18 @@
           <label for="width">Width</label><input id="width" type="number" min="1" max="30" value="5">
           <label for="height">Height</label><input id="height" type="number" min="1" max="30" value="5">
           <button id="edit">New canvas</button>
+          <button id="draw-resize">Resize copy</button><button id="draw-copy">Duplicate draft</button>
           <button id="draw-undo">Undo</button><button id="draw-redo">Redo</button>
           <button id="derive">Preview clues</button>
         </div>
         <div class="toolbar">
           <label for="drafts">Saved drafts</label><select id="drafts"></select>
           <button id="discard-draft" disabled>Clear this draft</button>
+        </div>
+        <div class="toolbar">
+          <label><input id="draw-drag" type="checkbox"> Touch draw mode</label>
+          <label><input id="draw-erase" type="checkbox"> Erase</label>
+          <label>Transform <select id="draw-transform"><option value="">Choose a transform</option><option value="mirror">Mirror horizontally</option><option value="rotate">Rotate 180°</option><option value="invert">Invert fill</option><option value="clear">Clear canvas</option></select></label>
         </div>
         <label for="draw-zoom">Cell size</label> <input id="draw-zoom" type="range" min="18" max="44" value="30">
         <div id="draw-shell"><div id="drawing" aria-label="Drawing canvas"></div></div>
@@ -112,6 +121,7 @@
         <label for="description">Description</label><textarea id="description" maxlength="500" rows="3"></textarea>
         <button id="verify">Check uniqueness</button>
         <div class="toolbar"><button class="primary" id="save-custom" disabled>Save puzzle</button><button id="export-custom" disabled>Export JSON</button></div>
+        <div class="toolbar"><button id="draw-play" hidden>Play saved puzzle</button><button id="draw-share" hidden>Share saved puzzle</button></div>
         <label class="file button">Import puzzle <input id="load" type="file" accept=".json,application/json"></label>
         <p id="create-metrics" class="muted"></p>
         <details>
@@ -152,6 +162,7 @@
           <label>Black threshold <input id="photo-threshold" type="range" min="0" max="255" value="128"><output>128</output></label>
           <label>Brightness <input id="photo-bright" type="range" min="-100" max="100" value="0"><output>0</output></label>
           <label>Contrast <input id="photo-contrast" type="range" min="25" max="200" value="100"><output>100</output></label>
+          <label><input id="photo-average" type="checkbox"> Average image detail within cells</label>
           <label>Target fill %, 0 uses threshold <input id="photo-target" type="range" min="0" max="100" value="0"><output>0</output></label>
           <label>Noise cleanup <select id="photo-noise"><option value="0">Off</option><option value="1">Isolated cells</option><option value="2">Stronger</option></select></label>
           <label>Minimum black region <input id="photo-region" type="number" min="1" max="12" value="1"></label>
@@ -250,7 +261,7 @@
   </section>
 
   <section id="settings-page" data-page hidden>
-    <h1>Settings and help</h1><p class="muted">MoonPicross Studio v1.0.0 candidate</p>
+    <h1>Settings and help</h1><p class="muted">MoonPicross Studio development build</p>
     <div class="settings-grid">
       <section class="surface">
         <h2>Appearance</h2><label for="theme">Theme</label><select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select>
@@ -271,7 +282,14 @@
         <p>Each clue lists the sizes of consecutive filled groups, separated by at least one empty square. Mark every cell to finish.</p>
         <p>On touch screens, choose Fill or Mark empty before tapping. Keyboard users can use arrows, Space, X, Ctrl/⌘+Z for undo and Ctrl/⌘+Shift+Z for redo.</p>
         <p>An error is one explicit mark that disagrees with the verified solution. Retracting or redoing a mark adds no error. A hint reveals one cell. Time counts while the active board is visible.</p>
-        <p>Algorithm complexity counts solver work. Structure describes the board and clue groups. Personal performance comes from your play history.</p>
+        <p>Board difficulty groups puzzles by board size and clue layout. Solver complexity reports actual search work. Neither predicts how long a person will take.</p>
+        <details><summary>Create and share a puzzle</summary>
+          <p>In Create, fill a grid or import puzzle JSON. Preview the clues, then check uniqueness before saving. Use Image to crop a PNG, JPEG or WebP and adjust threshold or density. A unique puzzle can be played or shared from My puzzles.</p>
+          <p>In Share, copy a text code or save a QR image. Paste a received code or import the QR image there and let MoonBit verify the clues.</p>
+        </details>
+        <details><summary>Daily challenge and recovery</summary>
+          <p>Choose Daily for a puzzle keyed to the UTC date. Use Download backup before moving the Studio folder or changing browser. Restore backup previews validation before replacement. If you opened a newer save in this build, use Download backup to copy the original and reopen it in the newer build.</p>
+        </details>
       </section>
     </div>
   </section>

@@ -149,3 +149,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums }
 #share-qr { image-rendering:pixelated }
 #qr-page-panel { margin-block:1rem }
 .daily-selected { outline:2px solid var(--accent) }
+
+#board.touch-draw .cell, #drawing.touch-draw .cell { touch-action: none }
+.cell[data-stroke="1"] { background: var(--black); border-color: var(--black) }
+.cell[data-stroke="0"] { background: var(--tint); outline: 2px inset var(--accent) }
+.cell[data-stroke="-1"] { background: var(--paper); color: transparent; border-color: var(--line) }

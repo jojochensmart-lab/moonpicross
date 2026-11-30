@@ -18,14 +18,15 @@ console.log("Studio bridge: solve, trace, clue derivation, seeded generation, in
 const { readFile } = await import("node:fs/promises");
 const { runInNewContext } = await import("node:vm");
 const catalog = await readFile(new URL("../studio/catalog.js", import.meta.url), "utf8");
-const puzzles = runInNewContext(catalog + "\nbuiltInCatalog(engine)", {
+const {puzzles,bits:originalArt} = runInNewContext(catalog + "\n({puzzles:builtInCatalog(engine),bits:catalogArt.map(([, , , , ,width,rows])=>artBits(width,rows))})", {
   engine: (fn, ...args) => JSON.parse(globalThis[fn](...args))
 });
 assert.equal(puzzles.length,40);
 assert.equal(new Set(puzzles.map(entry => JSON.stringify(entry.puzzle))).size,40);
-for (const entry of puzzles) {
+for (const [index,entry] of puzzles.entries()) {
   const actual = JSON.parse(globalThis.analyze_puzzle(JSON.stringify(entry.puzzle), false));
-  assert.equal(actual.status, "Unique", entry.name);
+  assert.equal(actual.status,"Unique",entry.name);
+  assert.equal(actual.first.join(""),originalArt[index],entry.name+" original art");
   assert.equal(actual.first.length, entry.puzzle.rows.length * entry.puzzle.cols.length);
   assert.equal(actual.steps.length, 0);
 }
@@ -86,3 +87,34 @@ for (let i=0;i<40;i++) {
 }
 assert.equal(entries.size,40);
 console.log("Daily schedule: 40 frozen unique entries matched in independent VM contexts");
+
+if (process.argv.includes("--survey")) {
+  console.log("size,samples,mean_solve_ms,mean_nodes,max_nodes,budget_cases,generated");
+  for (const size of [5,10,15,20,30]) {
+    const rows = [];
+    let generated = 0;
+    const samples = 12;
+    for (let seed=1;seed<=samples;seed++) {
+      let rng=seed;
+      const bits=Array.from({length:size*size},()=>{
+        rng^=rng<<13; rng^=rng>>>17; rng^=rng<<5;
+        return (rng>>>0)%100<45 ? "1" : "0";
+      }).join("");
+      const puzzle=globalThis.derive_grid(size,size,bits);
+      const start=performance.now();
+      const answer=JSON.parse(globalThis.analyze_puzzle(puzzle,false));
+      assert.ok(["Unique","Multiple","Budget"].includes(answer.status));
+      rows.push({ms:performance.now()-start,nodes:answer.difficulty.nodes,budget:answer.status==="Budget"});
+      if (size<=20) {
+        const result=JSON.parse(globalThis.generate_square(size,seed,"",45));
+        if (!result.error) {
+          assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify(result.puzzle),false)).status,"Unique");
+          generated++;
+        }
+      }
+    }
+    const mean=key=>(rows.reduce((sum,row)=>sum+row[key],0)/samples).toFixed(2);
+    console.log([size,samples,mean("ms"),mean("nodes"),Math.max(...rows.map(row=>row.nodes)),
+      rows.filter(row=>row.budget).length,size<=20 ? generated+"/"+samples : "unsupported"].join(","));
+  }
+}
