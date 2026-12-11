@@ -47,6 +47,68 @@ assert.ok(JSON.parse(globalThis.derive_grid(31,2,"00")).error);
 assert.ok(JSON.parse(globalThis.derive_grid(2,2,"111x")).error);
 assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify({version:1,rows:[[1],[1]],cols:[[1],[1]]}), false)).status,"Multiple");
 assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify({version:1,rows:[[1]],cols:[[]]}), false)).status,"NoSolution");
+for (const bad of ["2", 1.5, NaN, Infinity, null, true]) {
+  for (const [fn,args] of [
+    [derive_grid,[bad,1,"11"]],[derive_puzzle,[bad,"11"]],[generate_square,[5,bad,"",45]],
+    [generate_puzzle,[bad,1,""]]
+  ]) assert.ok(JSON.parse(fn(...args)).error);
+  if (typeof bad !== "boolean") assert.ok(JSON.parse(analyze_puzzle(JSON.stringify(example),bad)).error);
+}
+for (const token of ["1e0","1.0","100e-2","1","1.00000000000000001","1.5","-0","1e99999",
+  "1e-99999","9007199254740993",'"1"',"null","true"]) {
+  const raw='{"version":1,"rows":[['+token+']],"cols":[[1]]}';
+  const answer=JSON.parse(solve_puzzle(raw));
+  if (["1e0","1.0","100e-2","1"].includes(token)) assert.equal(answer.status,"Unique");
+  else { assert.ok(answer.error,token);assert.equal(answer.status,undefined); }
+}
+// Enumerate every actual board, independent of the MoonBit clue routines.
+const signatures = new Map();
+const runs = bits => bits.split("0").filter(Boolean).map(run => run.length);
+for (let mask=0; mask<512; mask++) {
+  const bits=mask.toString(2).padStart(9,"0");
+  const rows=[0,3,6].map(i=>runs(bits.slice(i,i+3)));
+  const cols=[0,1,2].map(i=>runs(bits[i]+bits[i+3]+bits[i+6]));
+  const raw=JSON.stringify({version:1,rows,cols});
+  assert.deepEqual(JSON.parse(derive_grid(3,3,bits)),JSON.parse(raw));
+  if (!signatures.has(raw)) signatures.set(raw,new Set());
+  signatures.get(raw).add(bits);
+}
+for (const [raw,boards] of signatures) {
+  const result=JSON.parse(analyze_puzzle(raw,true));
+  assert.equal(result.status,boards.size===1 ? "Unique" : "Multiple");
+  assert.ok(boards.has(result.first.join("")));
+  assert.equal(result.steps.at(-1).candidates,Math.min(2,boards.size));
+  let marks=Array(9).fill(-1);
+  const parents=[];
+  const clues=JSON.parse(raw);
+  for (const step of result.steps) {
+    if (step.kind==="row" || step.kind==="column" || step.kind==="contradiction") {
+      const row=step.line<3, line=row ? step.line : step.line-3;
+      const cells=[0,1,2].map(i=>row ? line*3+i : i*3+line);
+      const clue=(row ? clues.rows : clues.cols)[line];
+      const survivors=Array.from({length:8},(_,i)=>i.toString(2).padStart(3,"0"))
+        .filter(bits=>JSON.stringify(runs(bits))===JSON.stringify(clue) &&
+          cells.every((cell,k)=>marks[cell]===-1 || marks[cell]===Number(bits[k])));
+      assert.equal(step.candidates,survivors.length);
+      step.indices.forEach((cell,i)=>{
+        const k=cells.indexOf(cell);
+        assert.ok(k>=0 && marks[cell]===-1 && survivors.length>0);
+        assert.ok(survivors.every(bits=>Number(bits[k])===step.values[i]));
+        marks[cell]=step.values[i];
+      });
+    } else if (step.kind==="branch") {
+      assert.equal(parents.length,step.depth);
+      assert.equal(marks[step.indices[0]],-1);
+      parents.push(marks.slice());
+      marks[step.indices[0]]=step.values[0];
+    } else if (step.kind==="backtrack") {
+      assert.equal(parents.length,step.depth+1);
+      marks=parents.pop();
+    } else assert.equal(step.kind,"finish");
+  }
+  assert.equal(parents.length,0);
+}
+console.log("All 512 original 3x3 boards matched independent clues, witnesses and proof counts");
 const originalSeed = globalThis.generate_puzzle(5,7,"Easy");
 assert.equal(globalThis.generate_square(5,7,"Easy",45), originalSeed);
 const exhausted = JSON.parse(globalThis.generate_square(20,7,"",45));

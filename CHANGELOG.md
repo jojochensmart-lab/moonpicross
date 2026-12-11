@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reject duplicate fields and inexact numbers in saved libraries and share payloads. Verify every restored custom puzzle before applying a backup.
+- Preserve public puzzle metadata across files and share codes. Show the certified board and proof count at the end of a solver trace.
+- Protect the local save with one writer per browser storage area. Regenerate the MoonBit browser engine when building an offline ZIP.
+
 - Replay the solver trace on the board, with cell highlights for constraint propagation, branch choices and backtracking.
 - Show solver outcome counts when seeded generation reaches its attempt limit. Compare JS and Wasm GC results and seed outcomes in CI.
 

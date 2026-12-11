@@ -81,15 +81,30 @@ const photoContext = photoCanvas.getContext("2d",{willReadFrequently:true});
 let photo, photoMarks, photoPuzzle, photoReport, photoSaved, photoRevision=0, photoLoad=0, photoFrame=0;
 let photoSeedName = "";
 function photoSize() {
-  const width = $("photo-width").valueAsNumber, height = $("photo-height").valueAsNumber;
+  const width = exactInputInteger($("photo-width").value), height = exactInputInteger($("photo-height").value);
   if (![width,height].every(n=>Number.isInteger(n)&&n>=1&&n<=30)) {
     throw Error("Use a width and height from 1 to 30.");
   }
   return [width,height];
 }
+function savedPhotoWithPattern() {
+  const entry = state.custom.find(item => item.id === photoSaved);
+  return entry && photoPuzzle && entry.pattern === packMarks(photoMarks) &&
+    entry.puzzle.cols.length === photoPuzzle.cols.length ? entry : null;
+}
+function savedPhotoMatches() {
+  const entry = savedPhotoWithPattern();
+  if (!entry) return false;
+  const edited = photoEntry();
+  return entry.name === edited.name && entry.description === edited.description &&
+    (entry.category ?? "Custom") === edited.category && (entry.difficulty ?? "") === edited.difficulty;
+}
+for (const id of ["photo-name","photo-description","photo-category","photo-difficulty"]) {
+  $(id).oninput = () => photoControls();
+}
 function photoControls(busy = false) {
   $("photo-verify").disabled = busy || !photoPuzzle;
-  $("photo-save").disabled = busy || photoReport?.status !== "Unique" || state.custom.some(entry=>entry.id===photoSaved);
+  $("photo-save").disabled = busy || photoReport?.status !== "Unique" || savedPhotoMatches();
   $("photo-play").disabled = busy || photoReport?.status !== "Unique";
   $("photo-export").disabled = busy || !photoPuzzle;
   $("photo-export").textContent = photoReport?.status === "Unique" ? "Export puzzle JSON" : "Export candidate JSON";
@@ -185,7 +200,7 @@ function processPhoto() {
       const threshold = $("photo-threshold").valueAsNumber;
       marks = values.map(value => Number(invert ? value>=threshold : value<threshold));
     }
-    photoMarks = cleanPhoto(marks,width,height,Number($("photo-noise").value),$("photo-region").valueAsNumber);
+    photoMarks = cleanPhoto(marks,width,height,Number($("photo-noise").value),exactInputInteger($("photo-region").value));
     photoBoard(width,height);
     if (density) $("photo-density").textContent += " · target " + density + "%";
     $("photo-crop-info").textContent=Math.round(cw)+" × "+Math.round(ch)+" source pixels · "+
@@ -276,15 +291,17 @@ function photoEntry() {
 }
 function savePhoto() {
   if (photoReport?.status !== "Unique") return null;
-  if (photoSaved && state.custom.some(entry=>entry.id===photoSaved)) return photoSaved;
-  if (state.custom.length >= puzzleLimit) {
+  if (photoSaved && savedPhotoMatches()) return photoSaved;
+  const prior = savedPhotoWithPattern();
+  if (!prior && state.custom.length >= puzzleLimit) {
     feedback("photo-status","The custom puzzle library is full.","error");
     return null;
   }
-  const entry = {...photoEntry(),id:"custom-"+crypto.randomUUID()};
+  const entry = {...prior,...photoEntry(),id:prior?.id ?? "custom-"+crypto.randomUUID()};
   const journey = structuredClone(state.journey);
   recordCreation(journey,entry.id,true);
-  const next = {...state,journey,custom:[...state.custom,entry]};
+  const custom = prior ? state.custom.map(item => item.id === prior.id ? entry : item) : [...state.custom,entry];
+  const next = {...state,journey,custom};
   if (!store(next)) return null;
   state = next; photoSaved = entry.id;
   photoControls();

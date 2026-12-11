@@ -305,6 +305,9 @@ try {
   assert.equal(await evaluate(`game.preview[${branch.indices[0]}]`),branch.values[0]);
   const backtrack = await evaluate(`game.analysis.steps.findIndex((step,i) => i >= ${traceStep} && step.kind === "backtrack" && step.depth === ${branch.depth}) + 1`);
   assert.ok(backtrack > traceStep);
+  await seek(await evaluate("game.analysis.steps.length"));
+  await has("#steps","Search finished. Unique solution");
+  assert.deepEqual(await evaluate("game.preview"),await evaluate("game.analysis.first"));
   await seek(backtrack);
   await has("#steps","DFS backtrack");
   assert.deepEqual(await evaluate("game.preview"),parent);
@@ -375,6 +378,9 @@ try {
   await writeFile(bad, Buffer.from([0xc3, 0x28]));
   await chooseFile(bad);
   await has("#create-status", "UTF-8");
+  await count("#drawing .cell", 6);
+  await writeFile(bad," ".repeat(32769));
+  await chooseFile(bad); await has("#create-status","exceeds 32 KiB");
   await count("#drawing .cell", 6);
   const multiple = join(folder, "multiple.json");
   await writeFile(multiple, JSON.stringify({version:1,rows:[[1],[1]],cols:[[1],[1]]}));
@@ -584,6 +590,10 @@ try {
   await fill("photo-difficulty","Starter");
   await click("#photo-save");
   await has("#photo-status","Unique image puzzle saved");
+  await change("photo-description","Revised after saving");
+  await click("#photo-save");
+  assert.equal(await evaluate('state.custom.filter(entry=>entry.name==="Camera Diamond").length'),1);
+  assert.equal(await evaluate('state.custom.find(entry=>entry.id===photoSaved).description'),"Revised after saving");
   await click("#photo-export");
   const camera = join(downloads,"camera-diamond.json");
   const cameraJson = JSON.parse(await waitFor(() => readFile(camera,"utf8")));
@@ -697,6 +707,8 @@ try {
     const png=await waitFor(()=>readFile(file));
     assert.equal(png.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
   }
+  await chooseFile(join(folder,"test-png.png"),"#qr-import");
+  await has("#import-status","No supported, readable share QR");
   await chooseFile(qrFile,"#qr-import");
   await has("#import-status","Verified puzzle added");
   assert.equal(await evaluate('document.querySelector("#share-input").value'), code);
@@ -937,10 +949,12 @@ try {
   await has("#notice","simulated quota");
   assert.equal(await evaluate('localStorage.getItem("moonpicross-studio-v1")'),actualSave);
   await evaluate("restoreStorageWriter()");
-  const future = JSON.stringify({...sharedBackup,version:999});
+  const future = JSON.stringify({...sharedBackup,version:999}).replace('"version":999','"futureValue":1.00000000000000001,"version":999');
   await evaluate("localStorage.setItem("+JSON.stringify(key)+","+JSON.stringify(future)+")");
   await send("Page.reload");
   await has("#notice","newer Studio");
+  await click("#backup");
+  assert.equal(await waitFor(()=>readFile(join(downloads,"moonpicross-newer-save.json"),"utf8")),future);
   await chooseFile(modernBackup,"#restore");
   await has("#notice","Backup is valid");
   await click("#apply-backup");
@@ -968,6 +982,107 @@ try {
   }
   assert.equal(await evaluate('performance.getEntriesByType("resource").some(({name})=>/^https?:/.test(name))'),false);
 
+  // Accepted metadata must survive disk, restore, an editor round trip and MP2.
+  const art={version:1,rows:[[2]],cols:[[1],[1]],name:"Ink drawing",description:"  Two cells.  ",
+    author:"Studio author",tags:["pen, ink","蓝色"],category:"Objects",difficulty:"Starter"};
+  const artFile=join(folder,"authored.json");
+  await writeFile(artFile,JSON.stringify(art));
+  await go("create");
+  await waitFor(()=>evaluate('route==="create"'));
+  await chooseFile(artFile); await has("#create-status","Unique solution");
+  await click("#save-custom"); await has("#create-status","Saved");
+  const artId=await evaluate("drawing.id");
+  await send("Page.reload"); await has("#create-status","Draft restored");
+  await go("create/"+artId); await has("#create-status","Draft restored");
+  await click("#verify"); await has("#create-status","Unique solution");
+  await click("#export-custom");
+  const exportedArt=join(downloads,"ink-drawing.json");
+  assert.deepEqual(JSON.parse(await waitFor(()=>readFile(exportedArt,"utf8"))),art);
+  await chooseFile(exportedArt); await has("#create-status","Unique solution");
+  assert.equal(await evaluate("drawing.marks.join('')"),"11");
+  await go("share/"+artId); await waitFor(()=>evaluate('route==="share"'));
+  await click("#build-share"); await has("#share-status","Share code ready");
+  const encodedArt=await evaluate('document.getElementById("share-output").value');
+  assert.deepEqual(await evaluate('decodeShare('+JSON.stringify(encodedArt)+')'),{
+    puzzle:{version:1,rows:art.rows,cols:art.cols},name:art.name,description:art.description,
+    author:art.author,tags:art.tags,category:art.category,difficulty:art.difficulty});
+  await evaluate('flushSave()');
+  const initial=await evaluate("localStorage.getItem(storageKey)");
+  const dup='"rows":[[0]],"r\\u006fws":[[1]]';
+  for (const version of [1,2]) {
+    const raw='{"version":'+version+',"name":"Collision","description":"","author":"","tags":[],"width":1,"height":1,'+dup+',"cols":[[1]]}';
+    const code=await evaluate('(async()=>{const b=shareEncoder.encode('+JSON.stringify(raw)+'); const data='+
+      (version===2?'await shareTransform(b,new CompressionStream("deflate"),12000)':'b')+
+      ';return "MP'+version+'."+shareBase64(data)+"."+await shareDigest(data)})()');
+    await fill("share-input",code);
+    await evaluate('feedback("import-status","")');
+    await click("#share-import"); await has("#import-status","Duplicate JSON field");
+  }
+  await go("settings"); await waitFor(()=>evaluate('route==="settings"'));
+  for (const [puzzle,reason] of [
+    ['{"version":1,'+dup+',"cols":[[1]]}',"Duplicate JSON field"],
+    ['{"version":1,"rows":[[1],[1]],"cols":[[1],[1]]}',"Multiple solutions"],
+    ['{"version":1,"rows":[[1]],"cols":[[]]}',"No solution"],
+    [await readFile(limitPuzzle,"utf8"),"Search budget reached"]
+  ]) {
+    const bad=JSON.parse(initial);
+    bad.custom.push({id:"custom-"+crypto.randomUUID(),name:"Test",description:"",puzzle:"PUZZLE_HERE"});
+    const text=JSON.stringify(bad).replace('"PUZZLE_HERE"',puzzle);
+    const path=join(folder,"rejected-library.json");
+    await writeFile(path,text);
+    await chooseFile(path,"#restore"); await has("#notice",reason);
+    assert.equal(await evaluate('document.getElementById("apply-backup").hidden'),true);
+    assert.equal(await evaluate("localStorage.getItem(storageKey)"),initial);
+  }
+  const invalidId=JSON.parse(initial);
+  invalidId.custom[0].id=[invalidId.custom[0].id];
+  const invalidIdFile=join(folder,"array-id.json");
+  await writeFile(invalidIdFile,JSON.stringify(invalidId));
+  await chooseFile(invalidIdFile,"#restore"); await has("#notice","Invalid Studio backup");
+  assert.equal(await evaluate("localStorage.getItem(storageKey)"),initial);
+  // Start from empty storage; the shared puzzle and the full backup must each stand alone.
+  await evaluate('localStorage.clear()');
+  await send("Page.reload"); await waitFor(()=>evaluate('document.readyState==="complete" && typeof route!=="undefined" && route==="settings" && !document.body.inert'));
+  await go("share"); await waitFor(()=>evaluate('route==="share"'));
+  await fill("share-input",encodedArt); await click("#share-import"); await has("#import-status","Verified puzzle added");
+  const imported=await evaluate('state.custom.map(({id,...entry})=>entry)');
+  assert.deepEqual(imported,[{puzzle:{version:1,rows:art.rows,cols:art.cols},name:art.name,
+    description:art.description,author:art.author,tags:art.tags,category:art.category,difficulty:art.difficulty}]);
+  await go("settings"); await waitFor(()=>evaluate('route==="settings"'));
+  const fullBackup=join(folder,"lifecycle-backup.json");
+  await writeFile(fullBackup,initial);
+  await chooseFile(fullBackup,"#restore"); await has("#notice","Backup is valid"); await click("#apply-backup");
+  await has("#notice","Backup restored");
+  assert.deepEqual(JSON.parse(await evaluate("localStorage.getItem(storageKey)")),JSON.parse(initial));
+  // Two real tabs attempt to write the same file-origin store.
+  const extra=await send("Target.createTarget",{url:pathToFileURL(resolve("studio/index.html")).href+"#settings"});
+  const otherPage=await waitFor(async()=>(await (await fetch("http://127.0.0.1:"+port+"/json/list")).json())
+    .find(item=>item.id===extra.targetId)?.webSocketDebuggerUrl,"second Studio tab");
+  const other=new WebSocket(otherPage);
+  try {
+    await once(other,"open",{signal:AbortSignal.timeout(5000)});
+    let seq=0;
+    async function otherValue(expression) {
+      const reply=once(other,"message",{signal:AbortSignal.timeout(5000)});
+      other.send(JSON.stringify({id:++seq,method:"Runtime.evaluate",params:{expression,returnByValue:true}}));
+      const out=JSON.parse((await reply)[0].data);
+      assert.ok(!out.result.exceptionDetails,JSON.stringify(out.result.exceptionDetails));
+      return out.result.result.value;
+    }
+    await waitFor(()=>otherValue('typeof route!=="undefined" && route==="settings"'),"second tab initialized");
+    assert.equal(await otherValue("localStorage.getItem(storageKey)"),await evaluate("localStorage.getItem(storageKey)"));
+    const beforeWrite=await evaluate("localStorage.getItem(storageKey)");
+    assert.equal(await otherValue('document.getElementById("error-feedback").click();localStorage.getItem(storageKey)'),beforeWrite);
+    assert.match(await otherValue('document.getElementById("notice").textContent'),/Another tab has the save open/);
+    await click("#error-feedback");
+    const changed=await evaluate("localStorage.getItem(storageKey)");
+    assert.notEqual(changed,beforeWrite);
+    await otherValue('document.getElementById("theme").onchange()');
+    assert.equal(await evaluate("localStorage.getItem(storageKey)"),changed);
+  } finally { other.close(); await send("Target.closeTarget",{targetId:extra.targetId}); }
+  // An abandoned worker must settle before it can update a later screen.
+  assert.match(await evaluate('(async()=>{ const work=compute("generate_square",20,7,"",45).then(()=> "completed", e=>e.message); history.replaceState(null,"","#library");routePage();return await work })()'),/cancelled/);
+  assert.equal(await evaluate('jobs.size'),0);
   passed = true;
   console.log("Studio product and disk round trip passed: " + folder);
 } finally {
@@ -990,16 +1105,30 @@ try {
   }
   socket?.close();
   if (passed) {
-    let dom="";
-    const check=spawn(edge,[...runnerFlags,"--headless=new","--no-first-run","--disable-background-networking",
-      "--dump-dom","--user-data-dir="+profile,pathToFileURL(resolve("studio/index.html")).href+"#daily-records"],
-      {windowsHide:true,signal:AbortSignal.timeout(20000),stdio:["ignore","pipe","ignore"]});
-    check.stdout.setEncoding("utf8");
-    check.stdout.on("data", chunk=>{dom+=chunk;});
-    const [status]=await once(check,"close");
-    assert.equal(status,0,"saved profile reopens successfully");
-    const history=dom.match(/<div id="daily-history"[\s\S]*?<\/div>/)?.[0] ?? "";
-    assert.match(history,/2026-02-02 UTC/,"daily record survives browser restart");
+    const reopen=spawn(edge,[...runnerFlags,"--headless=new","--no-first-run","--disable-background-networking",
+      "--remote-debugging-port=0","--user-data-dir="+profile,pathToFileURL(resolve("studio/index.html")).href+"#daily-records"],
+      {windowsHide:true,stdio:["ignore","ignore","inherit"]});
+    let client;
+    try {
+      const endpoint = await waitFor(async()=>{
+        if (reopen.exitCode !== null) throw Error("Browser restart failed: "+reopen.exitCode);
+        const port=(await readFile(join(profile,"DevToolsActivePort"),"utf8")).split("\n")[0];
+        const list=await (await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(2000)})).json();
+        return list.find(target=>target.url.endsWith("#daily-records"))?.webSocketDebuggerUrl;
+      },"reopened offline page");
+      client=new WebSocket(endpoint);
+      await once(client,"open",{signal:AbortSignal.timeout(5000)});
+      await waitFor(async()=>{
+        const reply=once(client,"message",{signal:AbortSignal.timeout(2000)});
+        client.send(JSON.stringify({id:1,method:"Runtime.evaluate",params:{
+          expression:'document.querySelector("#daily-history")?.textContent.includes("2026-02-02 UTC")',returnByValue:true}}));
+        return JSON.parse((await reply)[0].data).result?.result?.value;
+      },"saved daily history after a full browser restart");
+    } finally {
+      if (client?.readyState===WebSocket.OPEN) client.send(JSON.stringify({id:2,method:"Browser.close"}));
+      try { if (reopen.exitCode===null) await once(reopen,"exit",{signal:AbortSignal.timeout(3000)}); }
+      finally { if (reopen.exitCode===null) reopen.kill(); client?.close(); }
+    }
     console.log("Offline candidate and persisted browser profile passed");
     const anchor = await realpath(folder);
     const target = await realpath(profile);

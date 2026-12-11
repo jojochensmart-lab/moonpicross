@@ -19,6 +19,8 @@ pub fn line_patterns(Int32, Array[Int32], Int32) -> Result[Array[Int32], Status]
 
 pub fn solve(Array[Array[Int32]], Array[Array[Int32]], Limits, trace? : Int32) -> SolveResult
 
+pub fn solve_bounded(Array[Array[Int32]], Array[Array[Int32]], Limits, trace? : Int32, max_depth? : Int32) -> SolveResult
+
 // Errors
 
 // Types and methods

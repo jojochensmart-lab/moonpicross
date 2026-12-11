@@ -30,12 +30,12 @@ function puzzleExtras(entry, retainSource = true) {
   }
   if (entry?.author !== undefined) {
     if (typeof entry.author !== "string" || entry.author.length>60) throw Error("Invalid author alias.");
-    extras.author=entry.author.trim();
+    extras.author=entry.author;
   }
   if (entry?.tags !== undefined) {
     if (!Array.isArray(entry.tags) || entry.tags.length>8 || !entry.tags.every(tag=>
       typeof tag==="string" && tag.trim() && tag.length<=24)) throw Error("Invalid sharing tags.");
-    extras.tags=[...new Set(entry.tags.map(tag=>tag.trim()))];
+    extras.tags=[...entry.tags];
   }
   if (retainSource && entry?.source !== undefined) {
     if (entry.source !== "image") throw Error("Invalid puzzle source.");
@@ -43,25 +43,51 @@ function puzzleExtras(entry, retainSource = true) {
   }
   return extras;
 }
-// Take this view only after normal JSON syntax validation. Quoted strings
-// (including keys and escapes) stay intact. Numbers retain their source text.
-function numberTokens(source) {
-  return JSON.parse(source.replace(/"(?:\\[\s\S]|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
-    token => token.startsWith('"') ? token : JSON.stringify(token)));
+// Save and share schemas use integers for all numeric fields. Validate the
+// original tokens before using JSON.parse's numbers or its last-key-wins objects.
+class InvalidEnvelope extends Error {}
+function exactInputInteger(token) {
+  if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token)) return NaN;
+  const [mantissa, exponent = "0"] = token.toLowerCase().split("e");
+  const places = (mantissa.split(".")[1] ?? "").length;
+  const digits = mantissa.replace(/[.-]/g,"");
+  let trailing = 0;
+  while (trailing < digits.length && digits[digits.length-1-trailing] === "0") trailing++;
+  const number = Number(token);
+  return Number.isSafeInteger(number) && (trailing === digits.length || Number(exponent) >= places-trailing) ? number : NaN;
+}
+function parseEnvelope(source, limit) {
+  if (typeof source !== "string" || source.length > limit) throw new InvalidEnvelope("Invalid JSON size.");
+  const data = JSON.parse(source);
+  const stack = [];
+  const tokens = /"(?:\\[\s\S]|[^"\\])*"\s*:?|[{}\[\]]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  let clueKey = false;
+  for (const [token] of source.matchAll(tokens)) {
+    if (token[0] === '"') {
+      if (!token.endsWith(":")) continue;
+      const key = JSON.parse(token.slice(0,-1));
+      const keys = stack.at(-1)?.keys;
+      if (keys?.has(key)) throw new InvalidEnvelope("Duplicate JSON field: " + key);
+      keys?.add(key);
+      clueKey = key === "rows" || key === "cols";
+    } else if (token === "{" || token === "[") {
+      if (stack.length >= 16) throw new InvalidEnvelope("JSON nesting limit exceeded.");
+      stack.push({keys:token === "{" ? new Set() : null, clues:clueKey || stack.at(-1)?.clues});
+      clueKey = false;
+    } else if (token === "}" || token === "]") {
+      stack.pop();
+    } else {
+      if (!Number.isSafeInteger(exactInputInteger(token))) {
+        throw new InvalidEnvelope(stack.at(-1)?.clues ? "Invalid clue: expected an exact positive integer." :
+          "Expected an exact, safe integer in saved or shared data.");
+      }
+    }
+  }
+  return data;
 }
 
-function puzzleSource(puzzle, tokens, version = puzzle?.version) {
-  const scalar = (value, token) => typeof value === "number" ? token : JSON.stringify(value);
-  const lines = (value, raw) => Array.isArray(value) ? "[" + value.map((line,i) =>
-    Array.isArray(line) ? "[" + line.map((clue,j)=>scalar(clue,raw[i][j])).join(",") + "]" :
-      JSON.stringify(line)).join(",") + "]" : JSON.stringify(value);
-  const versionToken = version === puzzle?.version ? tokens?.version : String(version);
-  return '{"version":' + scalar(version,versionToken) + ',"rows":' +
-    lines(puzzle?.rows,tokens?.rows) + ',"cols":' + lines(puzzle?.cols,tokens?.cols) + '}';
-}
-
-function verifyState(data, builtins, validate, source) {
-  const tokens = numberTokens(source);
+function verifyState(source, builtins, validate) {
+  let data = parseEnvelope(source, backupLimit);
   if (data?.version === 1 && data.progress && typeof data.progress === "object" && !Array.isArray(data.progress)) {
     data = {...data, version:2, drafts:{},
       progress:Object.fromEntries(Object.entries(data.progress ?? {}).map(
@@ -79,10 +105,10 @@ function verifyState(data, builtins, validate, source) {
     ["light","dark"].includes(data.settings.theme));
   require(Array.isArray(data.custom) && data.custom.length <= puzzleLimit);
   const puzzles = new Map(builtins.map(entry => [entry.id, entry.puzzle]));
-  const custom = data.custom.map((entry,index) => {
-    require(object(entry) && /^custom-[a-f0-9-]{36}$/.test(entry.id) && !puzzles.has(entry.id) &&
+  const custom = data.custom.map(entry => {
+    require(object(entry) && typeof entry.id === "string" && /^custom-[a-f0-9-]{36}$/.test(entry.id) && !puzzles.has(entry.id) &&
       text(entry.name, 1, 80) && entry.name.trim() && text(entry.description, 0, 500));
-    const puzzle = validate(puzzleSource(entry.puzzle,tokens.custom[index].puzzle));
+    const puzzle = validate(JSON.stringify(entry.puzzle));
     require(puzzle && !puzzle.error);
     puzzles.set(entry.id, puzzle);
     const extras = puzzleExtras(entry);

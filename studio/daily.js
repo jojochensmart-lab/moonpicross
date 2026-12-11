@@ -27,10 +27,11 @@ function recordDaily(score,date) {
     first:previous?.first ?? score
   };
   delete state.daily.progress[date];
-  store();
+  const saved=store();
   renderGame();
   $("finish-summary").textContent=scoreSummary(score)+" · Daily challenge";
-  feedback("status","Puzzle completed in "+formatTime(score.elapsed)+"!","success");
+  feedback("status",saved ? "Puzzle completed in "+formatTime(score.elapsed)+"!" :
+    "Daily challenge completed in this session. The score could not be saved. Download a backup.",saved ? "success" : "error");
   $("open-result").onclick=()=>go("daily-records",date);
 }
 function renderDaily(date) {

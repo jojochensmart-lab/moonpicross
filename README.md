@@ -84,6 +84,7 @@ Use Share to create a text code, QR image or puzzle card. The Daily page provide
 
 - If the board will not scroll while drawing, switch off **Touch draw mode** and pan inside the board. Use the cell-size slider if clues or cells are too large.
 - If a puzzle says **Multiple solutions** or **Budget**, adjust the drawing, crop or threshold and verify again. Studio saves a new puzzle only after a unique solution is proven.
+- The first open Studio tab holds the local save lock. Other tabs can export session data as a backup. Close the writer and reload another tab to save there. A browser without Web Locks can still export backups.
 - If a backup is rejected, the existing save is preserved. If Studio says the data requires a newer version, use **Download backup** to copy the original and continue in that version.
 - On a phone, check scroll and drawing in both orientations, long press with touch drawing off, file import and export, QR image import, and restoring a backup after reopening the browser. Test all of these directly in Android Chrome and iOS Safari before claiming device support.
 

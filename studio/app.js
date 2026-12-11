@@ -30,10 +30,31 @@ function feedback(id, text, kind = "") {
   if (id === "notice") node.hidden = !text;
 }
 let currentRaw, goodRaw, saveTimer, dirty = false, storageLocked = false, newerSave = false;
+// A read/check/write sequence in localStorage is not atomic across renderers.
+let releaseWriter;
+const otherWriter = "Another tab has the save open. Close it and reload to save here.";
+async function claimWriter() {
+  if (releaseWriter) return;
+  if (!navigator.locks) return;
+  let ready;
+  const acquired = new Promise(resolve => { ready = resolve; });
+  navigator.locks.request(storageKey,{ifAvailable:true},lock => {
+    if (!lock) { ready(); return; }
+    return new Promise(release => {
+      releaseWriter = () => { releaseWriter = undefined; release(); };
+      ready();
+    });
+  }).catch(error => { console.warn("Studio storage lock unavailable:",error.name); ready(); });
+  await acquired;
+}
+function writerMessage() {
+  return navigator.locks ? otherWriter : "This browser cannot safely lock the save. Use a backup file.";
+}
 function store(next = state, replace = false) {
   clearTimeout(saveTimer);
   saveTimer = undefined;
   try {
+    if (!releaseWriter) throw Error(writerMessage());
     if (localStorage.getItem(storageKey) !== currentRaw) {
       throw Error("Another tab changed the saved data. Download any unsaved work, reload, then try again.");
     }
@@ -63,32 +84,50 @@ function queueSave() {
 function flushSave() {
   if (dirty) store();
 }
-try {
-  currentRaw = localStorage.getItem(storageKey);
-  if (currentRaw) {
-    const saved = JSON.parse(currentRaw);
-    if (Number.isInteger(saved?.version) && saved.version > saveVersion) {
-      newerSave = true;
-      feedback("notice","This save was created by a newer Studio. Open that version to continue. The original data is still intact.","error");
-    } else {
-      state = verifyState(saved,builtins,validate,currentRaw);
-      goodRaw = currentRaw;
-      if (saved.version !== state.version) queueSave();
-    }
+async function verifiedLibrary(raw, current = () => true) {
+  const next = verifyState(raw, builtins, validate);
+  const checked = new Set();
+  for (const entry of next.custom) {
+    if (!current()) throw Error("Backup verification cancelled.");
+    const key = JSON.stringify(entry.puzzle);
+    if (checked.has(key)) continue;
+    let result;
+    try { result = await analyze(entry.puzzle); }
+    catch (error) { throw new InvalidEnvelope("Could not verify saved puzzle: " + error.message); }
+    if (result.status !== "Unique") throw new InvalidEnvelope(entry.name + ": " + statusText[result.status]);
+    checked.add(key);
   }
-} catch (error) {
-  storageLocked = true;
+  return next;
+}
+async function loadState() {
   try {
-    const raw = localStorage.getItem(recoveryKey);
-    if (error.message.startsWith("Invalid clue:")) throw error;
-    state = verifyState(JSON.parse(raw), builtins, validate, raw);
-    goodRaw = raw;
-    storageLocked = false;
-    feedback("notice", "Damaged data detected. Recovered the previous valid autosave.", "error");
-    queueSave();
-  } catch {
-    feedback("notice", (error.message.startsWith("Invalid clue:") ? error.message + " " : "") +
-      "Saved data is damaged. It has been preserved. Restore a valid backup in Settings to replace it.", "error");
+    currentRaw = localStorage.getItem(storageKey);
+    if (currentRaw !== null) {
+      if (currentRaw.length > backupLimit) throw new InvalidEnvelope("Invalid JSON size.");
+      const saved = JSON.parse(currentRaw);
+      if (Number.isInteger(saved?.version) && saved.version > saveVersion) {
+        newerSave = true;
+        feedback("notice","This save was created by a newer Studio. Open that version to continue. The original data is still intact.","error");
+      } else {
+        state = await verifiedLibrary(currentRaw);
+        goodRaw = currentRaw;
+        if (saved.version !== state.version) queueSave();
+      }
+    }
+  } catch (error) {
+    storageLocked = true;
+    try {
+      const raw = localStorage.getItem(recoveryKey);
+      if (error instanceof InvalidEnvelope || error.message.startsWith("Invalid clue:")) throw error;
+      state = await verifiedLibrary(raw);
+      goodRaw = raw;
+      storageLocked = false;
+      feedback("notice", "Damaged data detected. Recovered the previous valid autosave.", "error");
+      queueSave();
+    } catch {
+      feedback("notice", (error instanceof InvalidEnvelope || error.message.startsWith("Invalid clue:") ? error.message + " " : "") +
+        "Saved data is damaged. It has been preserved. Restore a valid backup in Settings to replace it.", "error");
+    }
   }
 }
 
@@ -127,7 +166,10 @@ let worker;
 let jobId = 0;
 const jobs = new Map();
 function stopWorker(message) {
-  worker?.terminate();
+  if (worker) {
+    worker.onerror = worker.onmessage = null;
+    worker.terminate();
+  }
   worker = undefined;
   for (const job of jobs.values()) job.fail(Error(message));
   jobs.clear();
@@ -194,7 +236,10 @@ function element(tag, text, className = "") {
   return node;
 }
 function download(name, data) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"}));
+  downloadJSONText(name, JSON.stringify(data, null, 2));
+}
+function downloadJSONText(name, text) {
+  const url = URL.createObjectURL(new Blob([text], {type:"application/json"}));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = name;
@@ -206,7 +251,9 @@ function exportPuzzle(entry) {
   download((slug || "moonpicross") + ".json", {
     ...entry.puzzle, name:entry.name, description:entry.description,
     ...(entry.category && entry.category !== "Custom" ? {category:entry.category} : {}),
-    ...(entry.difficulty ? {difficulty:entry.difficulty} : {})
+    ...(entry.difficulty ? {difficulty:entry.difficulty} : {}),
+    ...(entry.author !== undefined ? {author:entry.author} : {}),
+    ...(entry.tags !== undefined ? {tags:entry.tags} : {})
   });
 }
 async function readFile(file, limit) {
@@ -236,8 +283,10 @@ function paintLibrary() {
     card.dataset.id = entry.id;
     const head = element("div", "", "card-head");
     const mark = button(favorite ? "★" : "☆", () => {
-      state.favorites = favorite ? state.favorites.filter(id => id !== entry.id) : [...state.favorites, entry.id];
-      store();
+      const favorites = favorite ? state.favorites.filter(id => id !== entry.id) : [...state.favorites, entry.id];
+      const next = {...state,favorites};
+      if (!store(next)) return;
+      state = next;
       paintLibrary();
       document.querySelector(`[data-id="${entry.id}"] .card-head button`)?.focus();
     });
@@ -253,14 +302,16 @@ function paintLibrary() {
       actions.append(button("Share", () => go("share", entry.id)), button("Edit", () => go("create", entry.id)), button("Export", () => exportPuzzle(entry)),
         button("Delete", () => {
           if (!confirm(`Delete “${entry.name}” and its saved progress? Play records will remain.`) || !confirm("Confirm permanent deletion of this custom puzzle.")) return;
-          state.custom = state.custom.filter(puzzle => puzzle.id !== entry.id);
-          for (const key of ["favorites", "recent", "completed"]) state[key] = state[key].filter(id => id !== entry.id);
-          delete state.progress[entry.id];
-          delete state.best[entry.id];
-          for (const draft of Object.values(state.drafts)) {
+          const next = structuredClone(state);
+          next.custom = next.custom.filter(puzzle => puzzle.id !== entry.id);
+          for (const key of ["favorites", "recent", "completed"]) next[key] = next[key].filter(id => id !== entry.id);
+          delete next.progress[entry.id];
+          delete next.best[entry.id];
+          for (const draft of Object.values(next.drafts)) {
             if (draft.id === entry.id) draft.id = undefined;
           }
-          store();
+          if (!store(next)) return;
+          state = next;
           paintLibrary();
         }));
     }
@@ -556,9 +607,10 @@ function completeGame() {
   recordJourney(state.journey,state.records.at(-1),builtins);
   if (campaignRun) saveLevel(state.records.at(-1));
   if (state.records.length > recordLimit) state.records.shift();
-  store();
+  const saved = store();
   renderGame();
-  feedback("status", `Puzzle completed in ${formatTime(elapsed)}!`, "success");
+  feedback("status", saved ? `Puzzle completed in ${formatTime(elapsed)}!` :
+    "Puzzle completed in this session. The score could not be saved. Download a backup.", saved ? "success" : "error");
   $("open-result").onclick = () => go("result", state.records.length - 1);
   return true;
 }
@@ -682,7 +734,7 @@ function renderTrace(position) {
   }
   const step = steps[index-1];
   game.tracePosition = index;
-  game.preview = answer && first.length ? first : board;
+  game.preview = (answer || step?.kind === "finish" && game.analysis.status === "Unique") && first.length ? first : board;
   renderGame();
   const affected = new Set(step?.indices ?? []);
   gameGrid.cells.forEach((cell,i) => cell.classList.toggle("trace-cell", !answer && affected.has(i)));
@@ -690,6 +742,7 @@ function renderTrace(position) {
   const line = step && (step.line < height ? "row " + (step.line+1) : "column " + (step.line-height+1));
   const cell = i => "R" + (Math.floor(i/width)+1) + "C" + (i%width+1);
   const descriptions = step && {
+    finish: "Search finished. " + statusText[game.analysis.status] + " · Solutions found: " + step.candidates + ".",
     row: `Constraint propagation on ${line}: ${step.candidates} compatible patterns.`,
     column: `Constraint propagation on ${line}: ${step.candidates} compatible patterns.`,
     contradiction: `Contradiction on ${line}: no compatible pattern remains.`,
@@ -731,7 +784,7 @@ $("solve").onclick = async () => {
   feedback("status", "Building a solver trace…");
   try {
     const report = await analyze(current.entry.puzzle, true);
-    if (game !== current) return;
+    if (game !== current || game.paused) return;
     pause();
     game.analysis = report;
     renderTrace(report.first.length ? null : 0);
@@ -816,7 +869,7 @@ function copyDrawing(width,height,resize) {
 }
 $("draw-copy").onclick = () => copyDrawing(drawing.width,drawing.height,false);
 $("draw-resize").onclick = () => {
-  const width=$("width").valueAsNumber, height=$("height").valueAsNumber;
+  const width=exactInputInteger($("width").value), height=exactInputInteger($("height").value);
   if (![width,height].every(n=>Number.isInteger(n) && n>=1 && n<=30)) {
     feedback("create-status","Choose dimensions from 1 to 30.","error");
     return;
@@ -865,7 +918,10 @@ $("drafts").onchange = () => restoreDraft($("drafts").value);
 $("discard-draft").onclick = () => {
   if (!drawing.key || !confirm("Permanently clear this saved draft?")) return;
   const {id, key} = drawing;
-  delete state.drafts[key];
+  const next = {...state,drafts:{...state.drafts}};
+  delete next.drafts[key];
+  if (!store(next)) return;
+  state = next;
   setDrawing(5, 5);
   if (id) {
     const entry = state.custom.find(item => item.id === id);
@@ -873,7 +929,6 @@ $("discard-draft").onclick = () => {
       feedback("create-status", error.message, "error"));
   }
   listDrafts();
-  store();
 };
 for (const id of ["puzzle-name","description"]) $(id).oninput = captureDraft;
 
@@ -916,7 +971,7 @@ function showDrawingReport(report) {
     report.status === "Unique" ? "success" : "error");
 }
 $("edit").onclick = () => {
-  const width = Number($("width").value), height = Number($("height").value);
+  const width = exactInputInteger($("width").value), height = exactInputInteger($("height").value);
   if (![width,height].every(value => Number.isInteger(value) && value >= 1 && value <= 30)) {
     feedback("create-status", "Choose whole dimensions between 1 and 30.", "error");
     return;
@@ -953,8 +1008,8 @@ $("verify").onclick = async () => {
 };
 function draftEntry() {
   return {id:drawing.id, ...drawing.extras,
-    ...(drawing.extras.source === "image" ? {pattern:packMarks(drawing.marks.map(bit=>Number(bit===1)))} : {}), name:$("puzzle-name").value.trim() || "Untitled puzzle",
-    description:$("description").value.trim(), puzzle:drawing.puzzle};
+    ...(drawing.extras.source === "image" ? {pattern:packMarks(drawing.marks.map(bit=>Number(bit===1)))} : {}), name:$("puzzle-name").value.trim() ? $("puzzle-name").value : "Untitled puzzle",
+    description:$("description").value, puzzle:drawing.puzzle};
 }
 $("export-custom").onclick = () => exportPuzzle(draftEntry());
 $("save-custom").onclick = () => {
@@ -994,11 +1049,12 @@ $("draw-share").onclick = () => { if (drawing.savedId) go("share",drawing.savedI
 
 function metadata(source) {
   const input = JSON.parse(source);
-  const name = input.name ?? "Imported puzzle", description = input.description ?? "";
+  const name = input.name === undefined ? "Imported puzzle" : input.name;
+  const description = input.description === undefined ? "" : input.description;
   if (typeof name !== "string" || name.length > 80 || typeof description !== "string" || description.length > 500) {
     throw Error("Invalid puzzle name or description.");
   }
-  return {name:name.trim() || "Imported puzzle", description, ...puzzleExtras(input,false)};
+  return {name:name.trim() ? name : "Imported puzzle", description, ...puzzleExtras(input,false)};
 }
 async function populateEditor(entry, isCurrent, autosave = true) {
   const report = await analyze(entry.puzzle);
@@ -1010,24 +1066,27 @@ async function populateEditor(entry, isCurrent, autosave = true) {
   showDrawingReport(report);
   if (autosave) captureDraft();
 }
+let loadRequest = 0;
 $("load").onchange = async event => {
   const file = event.target.files[0];
   event.target.value = "";
   if (!file) return;
   const current = drawing, revision = current.revision, epoch = routeVersion;
   const valid = () => current === drawing && revision === drawing.revision && epoch === routeVersion;
+  const request = ++loadRequest;
+  const latest = () => valid() && request === loadRequest;
   feedback("create-status", "Validating puzzle file…");
   try {
     const raw = await readFile(file, 32768);
     const puzzle = validate(raw);
-    await populateEditor({...metadata(raw), puzzle}, valid);
+    if (latest()) await populateEditor({...metadata(raw), puzzle}, latest);
   } catch (error) {
-    if (valid()) feedback("create-status", error.message, "error");
+    if (latest()) feedback("create-status", error.message, "error");
   }
 };
 $("generate").onclick = async () => {
   const width = Number($("size").value), height = Number($("gen-height").value || width);
-  const seed = Number($("seed").value), density = Number($("density").value);
+  const seed = exactInputInteger($("seed").value), density = Number($("density").value);
   if (![width,height].every(n => Number.isInteger(n) && n >= 5 && n <= 20) ||
       !Number.isInteger(density) || density < 20 || density > 75 ||
       !Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
@@ -1083,10 +1142,17 @@ function applyTheme() {
     $(board).style.setProperty("--zoom-cell", state.settings[id] ? state.settings[id] + "px" : "");
   }
 }
-$("theme").onchange = () => { state.settings.theme = $("theme").value; store(); applyTheme(); };
+$("theme").onchange = () => {
+  const next = {...state,settings:{...state.settings,theme:$("theme").value}};
+  if (store(next)) state = next;
+  applyTheme();
+};
 $("backup").onclick = () => {
-  if (newerSave) download("moonpicross-newer-save.json",JSON.parse(currentRaw));
-  else download("moonpicross-backup.json",state);
+  if (newerSave) downloadJSONText("moonpicross-newer-save.json",currentRaw);
+  else downloadJSONText("moonpicross-backup.json",JSON.stringify(state));
+};
+$("preserved-backup").onclick = () => {
+  if (storageLocked && currentRaw != null) downloadJSONText("moonpicross-preserved-save.json",currentRaw);
 };
 $("restore").onchange = async event => {
   const request = ++backupRequest;
@@ -1098,7 +1164,9 @@ $("restore").onchange = async event => {
   try {
     const raw = await readFile(file, backupLimit);
     if (request !== backupRequest) return;
-    pendingBackup = verifyState(JSON.parse(raw), builtins, validate, raw);
+    const verified = await verifiedLibrary(raw, () => request === backupRequest);
+    if (request !== backupRequest) return;
+    pendingBackup = verified;
     feedback("notice", "Backup is valid. Confirm replacement to apply it.");
     $("apply-backup").hidden = false;
   } catch (error) {
@@ -1107,7 +1175,10 @@ $("restore").onchange = async event => {
 };
 $("apply-backup").onclick = () => {
   if (!pendingBackup || !store(pendingBackup, true)) return;
+  $("preserved-backup").hidden = true;
   state = pendingBackup;
+  photoSaved = null;
+  photoControls();
   pendingBackup = undefined;
   $("apply-backup").hidden = true;
   applyTheme();
@@ -1116,8 +1187,9 @@ $("apply-backup").onclick = () => {
 
 const zoomControls = [["zoom","board"],["draw-zoom","drawing"]];
 $("error-feedback").onchange = () => {
-  state.settings.errors = $("error-feedback").checked;
-  store();
+  const next = {...state,settings:{...state.settings,errors:$("error-feedback").checked}};
+  if (store(next)) state = next;
+  applyTheme();
 };
 function routePage() {
   const [page, id, mode] = location.hash.slice(1).split("/");
@@ -1133,6 +1205,8 @@ function routePage() {
     flushSave();
     game = null;
   }
+  if (route === "settings") { backupRequest++; pendingBackup = undefined; $("apply-backup").hidden = true; }
+  if (jobs.size) stopWorker("Calculation cancelled on navigation.");
   route = next;
   const epoch = ++routeVersion;
   const titles = {library:"Library",play:"Play",create:"Create",records:"Profile",settings:"Settings",
@@ -1179,8 +1253,10 @@ function routePage() {
     $("replay").hidden = !available;
     $("replay").onclick = () => {
       if (state.progress[record.id] && !confirm("Replace the active game with a new attempt?")) return;
-      delete state.progress[record.id];
-      store();
+      const next = {...state,progress:{...state.progress}};
+      delete next.progress[record.id];
+      if (!store(next)) return;
+      state = next;
       go("play", record.id);
     };
     $("result-best").textContent = state.best[record.id] ? "Best time: " + scoreSummary(state.best[record.id]) : "";
@@ -1199,13 +1275,18 @@ function routePage() {
 }
 for (const id of ["search","dimension","category","difficulty-filter","favorites-only"]) $(id).oninput = paintLibrary;
 $("sample").onclick = () => go("play", "diamond");
-window.addEventListener("hashchange", routePage);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { pause(); saveProgress(); flushSave(); }
   else resume();
 });
-window.addEventListener("pagehide", () => { pause(); saveProgress(); flushSave(); });
-window.addEventListener("pageshow", resume);
+window.addEventListener("pagehide", () => { pause(); saveProgress(); flushSave(); releaseWriter?.(); if (worker) stopWorker("Page closed."); });
+window.addEventListener("pageshow", async event => {
+  if (event.persisted) {
+    await claimWriter();
+    if (!releaseWriter) feedback("notice",writerMessage(),"error");
+  }
+  resume();
+});
 window.addEventListener("keydown", event => {
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z" ||
      event.target.closest("input,textarea,[contenteditable]")) return;
@@ -1225,8 +1306,16 @@ for (const [id,board] of zoomControls) {
     queueSave();
   };
 }
-applyTheme();
-document.addEventListener("DOMContentLoaded",routePage,{once:true});
+document.addEventListener("DOMContentLoaded", async () => {
+  document.body.inert = true;
+  try { await claimWriter(); await loadState(); }
+  finally { document.body.inert = false; }
+  if (!releaseWriter && !$("notice").textContent) feedback("notice",writerMessage(),"error");
+  $("preserved-backup").hidden = !storageLocked || currentRaw == null;
+  applyTheme();
+  routePage();
+  window.addEventListener("hashchange", routePage);
+},{once:true});
 setInterval(()=>{
   if (route==="daily" && location.hash==="#daily" && $("daily-date").max!==dailyToday()) renderDaily();
 },15000);

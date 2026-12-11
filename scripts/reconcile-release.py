@@ -233,6 +233,7 @@ def audit(args):
 
 
 def studio(folder):
+    subprocess.run(["node", "scripts/build-studio.mjs"], cwd=ROOT, check=True)
     folder.mkdir(parents=True,exist_ok=False)
     with tempfile.TemporaryDirectory() as scratch:
         archive=Path(scratch)/"input.zip"
@@ -243,7 +244,7 @@ def studio(folder):
     data={"commit":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),
           "moon":subprocess.check_output(["moon","version"],cwd=ROOT,text=True).splitlines()[0],
           "os":platform.system(),"arch":platform.machine(),"runner_image":os.environ.get("ImageOS"),
-          "tests":["JS bridge", "real DevTools disk file round trip and refresh"],
+          "build":"scripts/build-studio.mjs",
           "archive":member_manifest(folder/"studio.zip")}
     (folder/"manifest.json").write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
     (folder/"SHA256SUMS").write_text(checksums(folder,["studio.zip","manifest.json"]),encoding="utf-8")

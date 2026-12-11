@@ -10,8 +10,8 @@ function shareMetadata(input) {
       !text(input.description,500) || !text(input.author,60) ||
       !Array.isArray(input.tags) || input.tags.length > 8 ||
       !input.tags.every(tag=>text(tag,24) && tag.trim())) throw Error("Invalid sharing metadata.");
-  return {name:input.name.trim(), description:input.description.trim(), author:input.author.trim(),
-    tags:[...new Set(input.tags.map(tag=>tag.trim()))], ...puzzleExtras(input,false)};
+  return {name:input.name, description:input.description, author:input.author,
+    tags:[...input.tags], ...puzzleExtras(input,false)};
 }
 const shareBase64 = bytes => btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
 const shareBytes = code => Uint8Array.from(atob(code.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
@@ -65,12 +65,12 @@ async function decodeShare(text) {
   try {
     const bytes = version === 2 ? await shareTransform(packed,new DecompressionStream("deflate"),shareJSONMax) : packed;
     source = new TextDecoder("utf-8",{fatal:true}).decode(bytes);
-    data = JSON.parse(source);
+    data = parseEnvelope(source,shareJSONMax);
   } catch (error) {
     throw Error("Malformed or oversized share payload. "+error.message);
   }
   if (data?.version !== version) throw Error("Share version does not match its envelope.");
-  const puzzle = validate(puzzleSource(data,numberTokens(source),1));
+  const puzzle = validate(JSON.stringify({version:1,rows:data.rows,cols:data.cols}));
   if (data.width !== puzzle.cols.length || data.height !== puzzle.rows.length) throw Error("Sharing dimensions do not match the clues.");
   return {puzzle,...shareMetadata(version===1 ? {author:"",tags:[],...data} : data)};
 }
@@ -131,7 +131,8 @@ function shareQR(code) {
   canvas.hidden=false; $("download-qr").disabled=false;
   $("qr-status").textContent="Scan the QR with a camera app and paste the text, or import its PNG directly.";
 }
-let shareRevision=0;
+let shareRevision=0, importRequest=0;
+for (const id of ["share-author","share-tags"]) $(id).oninput=()=>{clearShareOutput(); feedback("share-status","");};
 function clearShareOutput() {
   shareRevision++;
   $("share-output").value="";
@@ -141,6 +142,8 @@ function clearShareOutput() {
   return shareRevision;
 }
 function renderShare(id) {
+  importRequest++;
+  $("share-import").disabled=false;
   const select=$("share-select"), old=id || select.value;
   select.replaceChildren(...state.custom.map(entry=>{
     const option=element("option",entry.name); option.value=entry.id; return option;
@@ -159,8 +162,10 @@ function renderShare(id) {
 $("build-share").onclick = async () => {
   const original=state.custom.find(entry=>entry.id===$("share-select").value);
   if (!original) return;
-  const entry={...original,author:$("share-author").value,
-    tags:$("share-tags").value.split(",").map(text=>text.trim()).filter(Boolean)};
+  const tagText=$("share-tags").value;
+  const tags=tagText===(original.tags ?? []).join(", ") ? [...(original.tags ?? [])] :
+    tagText.split(",").map(text=>text.trim()).filter(Boolean);
+  const entry={...original,author:$("share-author").value,tags};
   $("build-share").disabled=true;
   const revision=clearShareOutput();
   feedback("share-status","Verifying puzzle with MoonBit…");
@@ -191,13 +196,19 @@ $("copy-share").onclick = async () => {
 };
 $("download-card").onclick=()=>saveCanvas($("share-card"),"moonpicross-card.png");
 $("download-qr").onclick=()=>saveCanvas($("share-qr"),"moonpicross-qr.png");
-$("share-import").onclick = async () => {
+$("share-input").oninput = () => { importRequest++; $("share-import").disabled=false; feedback("import-status",""); };
+$("share-import").onclick = () => importCode($("share-input").value);
+async function importCode(text) {
+  const request=++importRequest, epoch=routeVersion;
+  const current=()=>request===importRequest && epoch===routeVersion;
   const control=$("share-import");
   control.disabled=true;
   feedback("import-status","Checking integrity and uniqueness…");
   try {
-    const entry=await decodeShare($("share-input").value);
+    const entry=await decodeShare(text);
+    if (!current()) return;
     const result=await analyze(entry.puzzle);
+    if (!current()) return;
     if (result.status!=="Unique") throw Error(statusText[result.status] ?? result.status);
     const identity=shareIdentity(entry);
     if (state.custom.some(item=>shareIdentity(item)===identity)) {
@@ -210,12 +221,13 @@ $("share-import").onclick = async () => {
     state=next;
     renderShare();
     feedback("import-status","Verified puzzle added to your library.","success");
-  } catch(error) { feedback("import-status",error.message,"error"); }
-  finally { control.disabled=false; }
-};
+  } catch(error) { if (current()) feedback("import-status",error.message,"error"); }
+  finally { if (request===importRequest) control.disabled=false; }
+}
 $("qr-import").onchange = async event => {
   const file=event.target.files[0]; event.target.value="";
   if (!file) return;
+  const request=++importRequest, epoch=routeVersion;
   let url,image;
   try {
     if (file.size>6*1024*1024) throw Error("QR image exceeds 6 MiB.");
@@ -230,8 +242,9 @@ $("qr-import").onchange = async event => {
     const result=jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,
       {inversionAttempts:"attemptBoth"});
     if (!result || result.data.length>shareMax) throw Error("No supported, readable share QR was found.");
+    if (request!==importRequest || epoch!==routeVersion) return;
     $("share-input").value=result.data;
-    $("share-import").click();
-  } catch(error) { feedback("import-status",error.message,"error"); }
-  finally { if (url) URL.revokeObjectURL(url); image?.removeAttribute("src"); }
+    await importCode(result.data);
+  } catch(error) { if (request===importRequest && epoch===routeVersion) feedback("import-status",error.message,"error"); }
+  finally { if (request===importRequest) $("share-import").disabled=false; if (url) URL.revokeObjectURL(url); image?.removeAttribute("src"); }
 };
