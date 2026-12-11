@@ -708,6 +708,67 @@ try {
   await fill("share-input","A".repeat(24001));
   await click("#share-import");
   await has("#import-status","exceeds the input limit");
+  await evaluate("flushSave()");
+  const beforeBad = await evaluate('[localStorage.getItem(storageKey), JSON.stringify(state.custom)]');
+  await evaluate(`(() => {
+    const original = analyze;
+    window.rejectedSolveCalls = 0;
+    analyze = (...args) => { window.rejectedSolveCalls++; return original(...args); };
+    window.restoreAnalyze = () => { analyze = original; };
+  })()`);
+  const badClue = "1.00000000000000001";
+  const badShare = version => evaluate(`(async()=>{
+    const raw = '{"version":'+${version}+',"width":1,"height":1,"name":"Fractional","description":"","author":"","tags":[],"rows":[[${badClue}]],"cols":[[1]]}';
+    const bytes = shareEncoder.encode(raw);
+    const packed = ${version}===2 ? await shareTransform(bytes,new CompressionStream("deflate"),shareJSONMax) : bytes;
+    return "MP"+${version}+"."+shareBase64(packed)+"."+await shareDigest(packed);
+  })()`);
+  for (const version of [1,2]) {
+    await fill("share-input",await badShare(version));
+    await click("#share-import");
+    await has("#import-status","Invalid clue:");
+  }
+  await unlink(qrFile);
+  await evaluate(`shareQR(${JSON.stringify(await badShare(2))})`);
+  await click("#download-qr");
+  await waitFor(()=>readFile(qrFile));
+  await evaluate('feedback("import-status","")');
+  await chooseFile(qrFile,"#qr-import");
+  await has("#import-status","Invalid clue:");
+  assert.deepEqual(await evaluate('[localStorage.getItem(storageKey), JSON.stringify(state.custom)]'),beforeBad);
+  await go("create");
+  for (const value of ["1.5",badClue]) {
+    const invalidFile=join(folder,"fractional.json");
+    await writeFile(invalidFile,'{"version":1,"rows":[['+value+']],"cols":[[1]]}');
+    await chooseFile(invalidFile);
+    await has("#create-status","Invalid clue:");
+  }
+  await go("settings");
+  const fractionalBackup=join(folder,"fractional-backup.json");
+  const invalidSave=JSON.parse(beforeBad[0]);
+  invalidSave.custom[0].puzzle={version:1,rows:[["RAW_CLUE"]],cols:[[1]]};
+  await writeFile(fractionalBackup,JSON.stringify(invalidSave).replace('"RAW_CLUE"',badClue));
+  await chooseFile(fractionalBackup,"#restore");
+  await has("#notice","Backup rejected. Invalid clue:");
+  assert.equal(await evaluate('document.getElementById("apply-backup").hidden'),true);
+  assert.deepEqual(await evaluate('[localStorage.getItem(storageKey), JSON.stringify(state.custom)]'),beforeBad);
+  assert.equal(await evaluate("window.rejectedSolveCalls"),0);
+  await evaluate("window.restoreAnalyze()");
+  const fractionalSave=await readFile(fractionalBackup,"utf8");
+  const beforeRecovery=await evaluate("localStorage.getItem(recoveryKey)");
+  await evaluate(`localStorage.setItem(recoveryKey,${JSON.stringify(beforeBad[0])}); localStorage.setItem(storageKey,${JSON.stringify(fractionalSave)})`);
+  await send("Page.reload");
+  await has("#notice","Invalid clue:");
+  assert.deepEqual(await evaluate("[localStorage.getItem(storageKey),localStorage.getItem(recoveryKey),state.custom.length]"),
+    [fractionalSave,beforeBad[0],0]);
+  await evaluate(`localStorage.setItem(storageKey,${JSON.stringify(beforeBad[0])}); {
+    const prior=${JSON.stringify(beforeRecovery)};
+    if (prior===null) localStorage.removeItem(recoveryKey);
+    else localStorage.setItem(recoveryKey,prior);
+  }`);
+  await send("Page.reload");
+  await waitFor(()=>evaluate('document.readyState==="complete" && typeof state !== "undefined" && state.custom.length>0'));
+  await go("share");
   const legacyCode = await evaluate(`encodeShare({...state.custom.find(entry=>entry.id===${JSON.stringify(shareId)}),
     name:"Legacy MP1 Photo",author:"",tags:[]},1)`);
   await fill("share-input",legacyCode);

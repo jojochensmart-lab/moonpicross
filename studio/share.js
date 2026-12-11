@@ -61,15 +61,16 @@ async function decodeShare(text) {
   if (version === 2 && typeof DecompressionStream !== "function") {
     throw Error("This browser needs an update to open compressed MP2 share codes.");
   }
-  let data;
+  let data, source;
   try {
     const bytes = version === 2 ? await shareTransform(packed,new DecompressionStream("deflate"),shareJSONMax) : packed;
-    data = JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    source = new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+    data = JSON.parse(source);
   } catch (error) {
     throw Error("Malformed or oversized share payload. "+error.message);
   }
   if (data?.version !== version) throw Error("Share version does not match its envelope.");
-  const puzzle = validate(JSON.stringify({version:1, rows:data.rows,cols:data.cols}));
+  const puzzle = validate(puzzleSource(data,numberTokens(source),1));
   if (data.width !== puzzle.cols.length || data.height !== puzzle.rows.length) throw Error("Sharing dimensions do not match the clues.");
   return {puzzle,...shareMetadata(version===1 ? {author:"",tags:[],...data} : data)};
 }

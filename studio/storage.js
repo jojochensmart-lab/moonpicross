@@ -43,7 +43,25 @@ function puzzleExtras(entry, retainSource = true) {
   }
   return extras;
 }
-function verifyState(data, builtins, validate) {
+// Take this view only after normal JSON syntax validation. Quoted strings
+// (including keys and escapes) stay intact. Numbers retain their source text.
+function numberTokens(source) {
+  return JSON.parse(source.replace(/"(?:\\[\s\S]|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+    token => token.startsWith('"') ? token : JSON.stringify(token)));
+}
+
+function puzzleSource(puzzle, tokens, version = puzzle?.version) {
+  const scalar = (value, token) => typeof value === "number" ? token : JSON.stringify(value);
+  const lines = (value, raw) => Array.isArray(value) ? "[" + value.map((line,i) =>
+    Array.isArray(line) ? "[" + line.map((clue,j)=>scalar(clue,raw[i][j])).join(",") + "]" :
+      JSON.stringify(line)).join(",") + "]" : JSON.stringify(value);
+  const versionToken = version === puzzle?.version ? tokens?.version : String(version);
+  return '{"version":' + scalar(version,versionToken) + ',"rows":' +
+    lines(puzzle?.rows,tokens?.rows) + ',"cols":' + lines(puzzle?.cols,tokens?.cols) + '}';
+}
+
+function verifyState(data, builtins, validate, source) {
+  const tokens = numberTokens(source);
   if (data?.version === 1 && data.progress && typeof data.progress === "object" && !Array.isArray(data.progress)) {
     data = {...data, version:2, drafts:{},
       progress:Object.fromEntries(Object.entries(data.progress ?? {}).map(
@@ -61,10 +79,10 @@ function verifyState(data, builtins, validate) {
     ["light","dark"].includes(data.settings.theme));
   require(Array.isArray(data.custom) && data.custom.length <= puzzleLimit);
   const puzzles = new Map(builtins.map(entry => [entry.id, entry.puzzle]));
-  const custom = data.custom.map(entry => {
+  const custom = data.custom.map((entry,index) => {
     require(object(entry) && /^custom-[a-f0-9-]{36}$/.test(entry.id) && !puzzles.has(entry.id) &&
       text(entry.name, 1, 80) && entry.name.trim() && text(entry.description, 0, 500));
-    const puzzle = validate(JSON.stringify(entry.puzzle));
+    const puzzle = validate(puzzleSource(entry.puzzle,tokens.custom[index].puzzle));
     require(puzzle && !puzzle.error);
     puzzles.set(entry.id, puzzle);
     const extras = puzzleExtras(entry);

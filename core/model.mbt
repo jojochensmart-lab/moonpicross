@@ -23,7 +23,7 @@ pub(all) struct Puzzle {
   version : Int32
   rows : Array[RowClue]
   cols : Array[ColumnClue]
-} derive(Eq, Debug, ToJson, FromJson)
+} derive(Eq, Debug, ToJson)
 
 ///|
 pub(all) enum PuzzleError {
@@ -103,25 +103,43 @@ pub fn Puzzle::from_json(source : String) -> Result[Puzzle, PuzzleError] {
     source,
     max_nesting_depth=8,
     reject_duplicate_keys=true,
+    preserve_number_repr=true,
   ) catch {
     _ => return Err(InvalidFormat)
   }
-  guard value is Object(fields) else { return Err(InvalidFormat) }
-  let accepted = match
-    (fields.get("version"), fields.get("rows"), fields.get("cols")) {
-    (Some(version), Some(rows), Some(cols)) =>
-      json_integer(version) && json_lines(rows) && json_lines(cols)
-    _ => false
-  }
-  if !accepted {
+  decode_puzzle(value)
+}
+
+///|
+fn decode_puzzle(value : Json) -> Result[Puzzle, PuzzleError] {
+  guard value is Object(fields) &&
+    fields.get("version") is Some(version) &&
+    fields.get("rows") is Some(rows) &&
+    fields.get("cols") is Some(cols) &&
+    json_integer(version) else {
     return Err(InvalidFormat)
   }
-  let puzzle : Puzzle = @json.from_json(value) catch {
+  if !json_lines(rows) || !json_lines(cols) {
+    return Err(InvalidClue)
+  }
+  let puzzle : Puzzle = {
+    version: @json.from_json(version),
+    rows: @json.from_json(rows),
+    cols: @json.from_json(cols),
+  } catch {
     _ => return Err(InvalidFormat)
   }
   match puzzle.validate() {
     Ok(_) => Ok(puzzle)
     Err(e) => Err(e)
+  }
+}
+
+///|
+pub impl @json.FromJson for Puzzle with fn from_json(value, path) {
+  match decode_puzzle(value) {
+    Ok(puzzle) => puzzle
+    Err(_) => raise @json.JsonDecodeError((path, "Invalid puzzle or clue"))
   }
 }
 
@@ -153,10 +171,50 @@ pub type SolverStats = Metrics
 ///|
 fn json_integer(value : Json) -> Bool {
   match value {
-    Number(n, ..) =>
-      n >= -2147483648.0 && n <= 2147483647.0 && n == n.to_int().to_double()
+    Number(n, repr~) =>
+      n >= -2147483648.0 &&
+      n <= 2147483647.0 &&
+      (repr is None || exact_integer_token(repr.unwrap())) &&
+      n == n.to_int().to_double()
     _ => false
   }
+}
+
+///|
+// JSON already checked the grammar. The exponent and trailing zeros must
+// cancel all fractional places of a nonzero coefficient.
+fn exact_integer_token(token : String) -> Bool {
+  let mut fractional = false
+  let mut exponent_part = false
+  let mut negative_exponent = false
+  let mut exponent = 0
+  let mut places = 0
+  let mut trailing_zeros = 0
+  let mut nonzero = false
+  for ch in token {
+    match ch {
+      'e' | 'E' => exponent_part = true
+      '.' => fractional = true
+      '-' => negative_exponent = exponent_part
+      '+' => ()
+      _ =>
+        if exponent_part {
+          exponent = (exponent * 10 + ch.to_int() - '0'.to_int()).min(65536)
+        } else {
+          if fractional {
+            places += 1
+          }
+          if ch == '0' {
+            trailing_zeros += 1
+          } else {
+            trailing_zeros = 0
+            nonzero = true
+          }
+        }
+    }
+  }
+  let power = if negative_exponent { -exponent } else { exponent }
+  !nonzero || trailing_zeros + power >= places
 }
 
 ///|
@@ -202,3 +260,17 @@ pub extend PuzzleError with @debug.Debug::{to_repr}
 
 ///|
 pub extend SolveStep with ToJson::{to_json}
+
+///|
+test "generic puzzle decoding rejects fractional clues" {
+  for token in ["1.5", "1.00000000000000001"] {
+    let source = "{\"version\":1,\"rows\":[[\{token}]],\"cols\":[[1]]}"
+    let value = @json.parse(source, preserve_number_repr=true)
+    let result : Result[Puzzle, @json.JsonDecodeError] = Ok(
+      @json.from_json(value),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(result is Err(_))
+  }
+}

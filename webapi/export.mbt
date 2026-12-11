@@ -4,6 +4,17 @@ fn error(message : String) -> String {
 }
 
 ///|
+fn puzzle_error(issue : @core.PuzzleError) -> String {
+  match issue {
+    InvalidClue =>
+      error(
+        "Invalid clue: clue values must be positive integers and fit the line.",
+      )
+    _ => error(@debug.to_string(issue))
+  }
+}
+
+///|
 pub fn solve_puzzle(source : String) -> String {
   analyze_puzzle(source, true)
 }
@@ -14,7 +25,7 @@ pub fn analyze_puzzle(source : String, trace : Bool) -> String {
     return error("Puzzle file exceeds 32 KiB.")
   }
   match @core.Puzzle::from_json(source) {
-    Err(e) => error(@debug.to_string(e))
+    Err(e) => puzzle_error(e)
     Ok(puzzle) => {
       let limit = if trace { 1000 } else { 0 }
       let result = puzzle.solve(@core.Limits::default(), trace=limit).unwrap()
@@ -112,6 +123,6 @@ pub fn generate_square(
 pub fn validate_puzzle(source : String) -> String {
   match @core.Puzzle::from_json(source) {
     Ok(puzzle) => Json::object({ "puzzle": puzzle.to_json() }).stringify()
-    Err(e) => error(@debug.to_string(e))
+    Err(e) => puzzle_error(e)
   }
 }

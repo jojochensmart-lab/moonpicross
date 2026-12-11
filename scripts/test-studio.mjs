@@ -13,6 +13,18 @@ assert.equal(JSON.parse(globalThis.solve_puzzle(JSON.stringify(generated.puzzle)
 for (const source of ["{}", "{", JSON.stringify({...example,version:2})]) {
   assert.ok(JSON.parse(globalThis.solve_puzzle(source)).error);
 }
+for (const input of [
+  '{"version":1,"rows":[[1.5]],"cols":[[1]]}',
+  '{"version":1,"rows":[[1.00000000000000001],[1]],"cols":[[1],[1]]}',
+  '{"version":1,"rows":[[]],"cols":[[100000000000000001e-17]]}',
+]) {
+  for (const api of [validate_puzzle, solve_puzzle, analyze_puzzle]) {
+    const reply = JSON.parse(api(input,true));
+    assert.match(reply.error,/^Invalid clue:/);
+    assert.equal(reply.status,undefined);
+    assert.equal(reply.puzzle,undefined);
+  }
+}
 console.log("Studio bridge: solve, trace, clue derivation, seeded generation, invalid JSON passed");
 
 const { readFile } = await import("node:fs/promises");

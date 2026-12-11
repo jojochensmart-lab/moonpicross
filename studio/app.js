@@ -71,22 +71,24 @@ try {
       newerSave = true;
       feedback("notice","This save was created by a newer Studio. Open that version to continue. The original data is still intact.","error");
     } else {
-      state = verifyState(saved,builtins,validate);
+      state = verifyState(saved,builtins,validate,currentRaw);
       goodRaw = currentRaw;
       if (saved.version !== state.version) queueSave();
     }
   }
-} catch {
+} catch (error) {
   storageLocked = true;
   try {
     const raw = localStorage.getItem(recoveryKey);
-    state = verifyState(JSON.parse(raw), builtins, validate);
+    if (error.message.startsWith("Invalid clue:")) throw error;
+    state = verifyState(JSON.parse(raw), builtins, validate, raw);
     goodRaw = raw;
     storageLocked = false;
     feedback("notice", "Damaged data detected. Recovered the previous valid autosave.", "error");
     queueSave();
   } catch {
-    feedback("notice", "Saved data is damaged. It has been preserved. Restore a valid backup in Settings to replace it.", "error");
+    feedback("notice", (error.message.startsWith("Invalid clue:") ? error.message + " " : "") +
+      "Saved data is damaged. It has been preserved. Restore a valid backup in Settings to replace it.", "error");
   }
 }
 
@@ -1096,7 +1098,7 @@ $("restore").onchange = async event => {
   try {
     const raw = await readFile(file, backupLimit);
     if (request !== backupRequest) return;
-    pendingBackup = verifyState(JSON.parse(raw), builtins, validate);
+    pendingBackup = verifyState(JSON.parse(raw), builtins, validate, raw);
     feedback("notice", "Backup is valid. Confirm replacement to apply it.");
     $("apply-backup").hidden = false;
   } catch (error) {

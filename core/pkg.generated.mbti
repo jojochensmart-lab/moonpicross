@@ -101,7 +101,7 @@ pub(all) struct Puzzle {
   version : Int32
   rows : Array[Array[Int32]]
   cols : Array[Array[Int32]]
-} derive(Eq, ToJson, @debug.Debug, @json.FromJson)
+} derive(Eq, ToJson, @debug.Debug)
 pub fn Puzzle::equal(Self, Self) -> Bool
 pub fn Puzzle::from_grid(Grid) -> Result[Self, PuzzleError]
 pub fn Puzzle::from_json(String) -> Result[Self, PuzzleError]
@@ -110,6 +110,7 @@ pub fn Puzzle::solve(Self, Limits, trace? : Int32) -> Result[SolveResult, Puzzle
 pub fn Puzzle::to_json(Self) -> Json
 pub fn Puzzle::to_repr(Self) -> @debug.Repr
 pub fn Puzzle::validate(Self) -> Result[Unit, PuzzleError]
+pub impl @json.FromJson for Puzzle
 
 pub(all) enum PuzzleError {
   InvalidDimensions

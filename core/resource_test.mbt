@@ -13,7 +13,7 @@ test "bounded inputs do not consume search budget or overflow" {
   )
   assert_eq(
     @core.Puzzle::from_json("{\"version\":1,\"rows\":[[1.5]],\"cols\":[[1]]}"),
-    Err(@core.PuzzleError::InvalidFormat),
+    Err(@core.PuzzleError::InvalidClue),
   )
   let rows = Array::makei(31, _ => [])
   assert_eq(
