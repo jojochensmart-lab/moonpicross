@@ -183,6 +183,78 @@ try {
       await click("#draw-undo");
       assert.deepEqual(await evaluate("drawing.marks.slice(0,2)"),[1,-1]);
     }
+  } else if (process.argv.includes("--review")) {
+    // Public UI and downloaded files only. Never read application internals.
+    assert.equal(await evaluate('document.querySelector("meta[name=moonpicross-studio-version]").content'),"1.0.1");
+    await count("#custom .card",0);
+    await click("#sample");
+    await count("#board .cell",25);
+    await indexBoard();
+    await mark(0); await has("#status","conflicts");
+    await click("#undo"); await count("#board .black",0);
+    await click("#redo"); await count("#board .black",1);
+    await click("#hint"); await count("#board .white",1);
+    await confirmClick("#reset"); await count("#board .white",0);
+    await indexBoard();
+    const diamond="0010001110111110111000100";
+    for (const digit of ["1","0"]) {
+      await click(digit==="1" ? "#fill-mode" : "#cross-mode");
+      for (let i=0;i<25;i++) if (diamond[i]===digit) await mark(i);
+    }
+    await has("#status","Puzzle completed");
+    const nav=async page=>{
+      await click('nav [data-route="'+page+'"]');
+      await waitFor(()=>evaluate('!document.getElementById("'+page+'-page").hidden'),page);
+    };
+    const backup=async()=>{
+      await nav("settings");
+      const output=join(downloads,"moonpicross-backup.json");
+      await click("#backup");
+      const content=JSON.parse(await waitFor(()=>readFile(output,"utf8")));
+      await unlink(output);
+      return content;
+    };
+    await nav("create");
+    await chooseFile(source); await has("#create-status","Unique solution");
+    await click("#save-custom"); await has("#create-status","Saved");
+    const before=await backup();
+    assert.equal(before.custom.length,1);
+    assert.deepEqual(before.custom[0].puzzle,puzzle);
+    await nav("create"); await has("#create-status","Draft restored");
+    const one='{"version":1,"rows":[[1]],"cols":[[1]]';
+    const cases=[
+      ...["1.5","1.00000000000000001","15e-1","1e-99999","1e99999","9007199254740993","4294967297","-0","null",'"1"'].map(
+        value=>['{"version":1,"rows":[['+value+']],"cols":[[1]]}',"Invalid clue"]),
+      [one+',"rows":[[1]]}',"InvalidFormat"],
+      [one+',"r\\u006fws":[[1]]}',"InvalidFormat"],
+      [one+',"width":2}',"InvalidDimensions"],
+      [one+',"height":1.00000000000000001}',"InvalidDimensions"],
+      [one,"InvalidFormat"]
+    ];
+    for (const [raw,expected] of cases) {
+      const path=join(folder,"rejected.json");
+      await writeFile(path,raw);
+      // Two successive errors may use identical text. Wait for this file's own DOM update.
+      await evaluate('window.reviewChange=false; new MutationObserver((_,obs)=>{window.reviewChange=true;obs.disconnect()}).observe(document.querySelector("#create-status"),{childList:true})');
+      await chooseFile(path);
+      await waitFor(()=>evaluate('window.reviewChange && !document.querySelector("#create-status").textContent.includes("Validating")'),raw);
+      const status=await evaluate('document.querySelector("#create-status").textContent');
+      assert.ok(status.includes(expected) && !/unique|multiple/i.test(status),raw+" -> "+status);
+      await count("#drawing .cell.black",2);
+      console.log("Rejected",raw,status);
+    }
+    assert.deepEqual(await backup(),before,"rejected input altered the backup");
+    await nav("create");
+    const stress=join(folder,"limit.json");
+    const lines=Array.from({length:30},()=>[1,1,1,1,1,1,1]);
+    await writeFile(stress,JSON.stringify({version:1,rows:lines,cols:lines}));
+    await chooseFile(stress); await has("#create-status","Search budget reached");
+    assert.ok(await evaluate('document.querySelector("#save-custom").disabled'));
+    await chooseFile(source); await has("#create-status","Unique solution");
+    await click("#export-custom");
+    const exported=JSON.parse(await waitFor(()=>readFile(join(downloads,"imported-puzzle.json"),"utf8")));
+    assert.deepEqual(exported,{...puzzle,name:"Imported puzzle",description:""});
+    console.log("Black-box review passed: play, 15 rejected files, unchanged backup, Budget recovery and JSON export");
   } else if (logic) {
     const failures=[];
     function check(label,actual,expected) {

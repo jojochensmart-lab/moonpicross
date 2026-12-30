@@ -24,7 +24,7 @@ consumer.mkdir()
 required = {"LICENSE", "README.md", "moon.mod", "core/solver.mbt",
             "examples/solve/main.mbt", "examples/unique/main.mbt", "examples/generate/main.mbt"}
 top_files = {"README.md", "LICENSE", "moon.mod", "CHANGELOG.md", "CONTRIBUTING.md"}
-source_dirs = {"core", "demo", "examples", "docs", "tests"}
+source_dirs = {"core", "examples", "docs"}
 sensitive = [
     re.compile(r"(?i)(?<![\w/])[A-Z]:[/\\]|/(?:Users|home|tmp)/[\w.-]+/"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"),
@@ -41,6 +41,7 @@ with ZipFile(archive) as package:
         assert str(name) in top_files or (
             name.parts[0] in source_dirs and name.suffix in {".mbt", ".md", ".py", ".pkg"}
         ), f"Unexpected package entry: {name}"
+        assert not name.name.endswith("_test.mbt"), f"Test fixture in delivery: {name}"
         content = package.read(entry).decode("utf-8-sig")
         if str(name) != "tests/package_smoke.py":
             assert not any(pattern.search(content) for pattern in sensitive), f"Sensitive pattern in {name}"

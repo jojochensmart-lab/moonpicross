@@ -2,19 +2,19 @@
 
 MoonPicross is a MoonBit library for solving, generating and verifying black-and-white Nonograms. It accepts arbitrary valid row and column clues and reports whether a puzzle has zero, one, or multiple solutions, or whether the search reached its budget. Studio uses the same solver in the browser for play, editing, trace inspection and JSON exchange.
 
-[Published online demo](https://jojochensmart-lab.github.io/moonpicross/) · [Historical offline release](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v0.1.0) · [GitHub](https://github.com/jojochensmart-lab/moonpicross) · [Mooncakes](https://mooncakes.io/docs/jojochensmart-lab/moonpicross)
+[Previously published demo](https://jojochensmart-lab.github.io/moonpicross/) · [Historical offline release](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v0.1.0) · [GitHub](https://github.com/jojochensmart-lab/moonpicross) · [Mooncakes](https://mooncakes.io/docs/jojochensmart-lab/moonpicross)
 
-This branch continues Studio development from the published v1.0.0. The MoonBit core API and version are unchanged. [Download the v1.0.0 Studio and core ZIPs](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v1.0.0).
+**v1.0.1 release candidate.** For review, use the two matching ZIPs and SHA256SUMS.txt supplied with this candidate. The published demo, registry and [historical v1.0.0 release](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v1.0.0) predate the strict input fixes. Do not use them to verify this patch.
 
 ## Install the core
 
-For the published v0.1.0 library, add the versioned dependency:
+For the historical registry build only (without these fixes), the dependency is
 
 ~~~sh
 moon add jojochensmart-lab/moonpicross@0.1.0
 ~~~
 
-For the v1.0.0 GitHub core ZIP, extract the core ZIP into a directory called `library` next to your existing `consumer` MoonBit module. Create the following files in the shared parent and the consumer. Adjust the member paths if your folders have different names.
+For the v1.0.1 candidate core ZIP, extract the core ZIP into a directory called `library` next to your existing `consumer` MoonBit module. Create the following files in the shared parent and the consumer. Adjust the member paths if your folders have different names.
 
 `moon.work` in the shared parent
 
@@ -25,7 +25,7 @@ members = ["./library", "./consumer"]
 Add this to `consumer/moon.mod`
 
 ~~~moonbit
-import { "jojochensmart-lab/moonpicross@1.0.0" }
+import { "jojochensmart-lab/moonpicross@1.0.1" }
 ~~~
 
 Add the package to the caller's moon.pkg:
@@ -54,11 +54,11 @@ Put the example in an executable package. The [solve example](examples/solve/mai
 
 ## Install and use Studio offline
 
-1. Extract `MoonPicross-Studio-v1.0.0.zip` to a permanent folder.
+1. Extract `MoonPicross-Studio-v1.0.1.zip` to a permanent folder.
 2. Open the extracted `studio/index.html` in Edge or Chrome. The page and all its assets are in the ZIP.
 3. Keep using the same browser profile and folder. Before moving the folder or switching browsers, use **Settings → Download backup**, then **Restore backup** in the new location.
 
-To build from source, run `node scripts/build-studio.mjs`. Open `studio/index.html` once the build finishes.
+Use the full Git repository for Studio builds, test commands and benchmarks. The core ZIP contains the library, examples and documentation only. To build from source, run `node scripts/build-studio.mjs`. Open `studio/index.html` once the build finishes.
 
 Choose a puzzle from the library. Mark every black and empty square to finish. In this development build, drag to mark multiple squares in one undo step. On touchscreens, use Touch draw mode to paint without scrolling, then disable it to pan the grid. Use the Fill and Mark empty tools on touch screens, or arrows, Space and X from the keyboard. The timer pauses while the board is hidden or you are viewing a solution preview. Choose **Analyze and preview solution**, then use the step slider or **Previous** and **Next** to see each deduction, DFS choice and restored board. **Return to game** restores your marks and timer. Progress, records, favorites and settings are kept in this browser. Export a backup from Settings before switching browsers or clearing site data.
 
@@ -103,6 +103,8 @@ moon run examples/generate --target wasm-gc
 node scripts/build-studio.mjs
 node scripts/test-studio.mjs
 node scripts/test-logic-oracle.mjs
+node scripts/test-studio-files.mjs
+node scripts/test-studio-files.mjs --review
 node scripts/test-studio-files.mjs --logic
 node scripts/test-studio-files.mjs --crash
 node scripts/test-studio-files.mjs --crash --play

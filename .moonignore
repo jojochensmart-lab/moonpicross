@@ -1,3 +1,8 @@
+/demo/
+/core/*_test.mbt
+/tests/
+/docs/V*.md
+/docs/DEVELOPMENT_LOG.md
 /studio/
 /webapi/
 /scripts/

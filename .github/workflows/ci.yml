@@ -43,15 +43,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 tests/package_smoke.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 scripts/release-evidence.py prepare --label windows --raw _build/publish/jojochensmart-lab-moonpicross-1.0.0.zip --out _build/core
+          python -X utf8 scripts/release-evidence.py prepare --label windows --raw _build/publish/jojochensmart-lab-moonpicross-1.0.1.zip --out _build/core
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 tests/package_smoke.py --canonical _build/core/windows-v100-source.zip
+          python -X utf8 tests/package_smoke.py --canonical _build/core/windows-v101-source.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 scripts/reconcile-release.py seal _build/core --label windows
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-v100-core
+          name: windows-v101-core
           path: _build/core/*
           if-no-files-found: error
           retention-days: 14
@@ -91,15 +91,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 tests/package_smoke.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 scripts/release-evidence.py prepare --label linux --raw _build/publish/jojochensmart-lab-moonpicross-1.0.0.zip --out _build/core
+          python -X utf8 scripts/release-evidence.py prepare --label linux --raw _build/publish/jojochensmart-lab-moonpicross-1.0.1.zip --out _build/core
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -X utf8 tests/package_smoke.py --canonical _build/core/linux-v100-source.zip
+          python -X utf8 tests/package_smoke.py --canonical _build/core/linux-v101-source.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 scripts/reconcile-release.py seal _build/core --label linux
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-v100-core
+          name: linux-v101-core
           path: _build/core/*
           if-no-files-found: error
           retention-days: 14
@@ -110,15 +110,19 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: v100-studio
+            artifact: v101-studio
           - os: windows-latest
-            artifact: v100-studio-windows
+            artifact: v101-studio-windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-ci
       - run: node scripts/build-studio.mjs
+      - name: Check Studio bridge, brute-force proofs and partial boards
+        run: node scripts/test-logic-oracle.mjs
+      - name: Prepare verified Studio bundle
+        run: python -X utf8 scripts/reconcile-release.py studio _build/studio-evidence
       - name: Check Studio bridge, browser and disk files
         shell: pwsh
         run: |
@@ -127,10 +131,23 @@ jobs:
           }
           node scripts/test-studio.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m zipfile -t _build/studio-evidence/studio.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m zipfile -e _build/studio-evidence/studio.zip _build/isolated
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory _build/isolated/scripts | Out-Null
+          Copy-Item scripts/test-studio-files.mjs _build/isolated/scripts/
+          Set-Location _build/isolated
+          node scripts/test-studio-files.mjs --review
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-studio-files.mjs --logic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-studio-files.mjs --crash
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-studio-files.mjs --crash --play
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/test-studio-files.mjs
           exit $LASTEXITCODE
-      - name: Prepare verified Studio bundle
-        run: python -X utf8 scripts/reconcile-release.py studio _build/studio-evidence
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -150,11 +167,11 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: windows-v100-core
+          name: windows-v101-core
           path: _build/download/windows
       - uses: actions/download-artifact@v4
         with:
-          name: linux-v100-core
+          name: linux-v101-core
           path: _build/download/linux
       - name: Verify real downloads and the local frozen ZIP
         shell: bash
@@ -166,7 +183,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('_build/reconciliation/audit.json') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: v100-manifests
+          name: v101-manifests
           path: _build/reconciliation/*
           if-no-files-found: error
           retention-days: 14

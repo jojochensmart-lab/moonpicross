@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 — Release candidate
+
+- Reject fractional clues before numeric conversion and reject conflicting explicit dimensions. Negative candidate limits now report invalid input.
+- Prevent stale worker, touch and image actions from changing newer work. Refresh derived clues on undo and redo.
+- Keep an independent recovery checkpoint for interrupted sessions. Reject completed boards in unfinished saves and preserve original text across unedited metadata fields.
 
 - Reject duplicate fields and inexact numbers in saved libraries and share payloads. Verify every restored custom puzzle before applying a backup.
 - Preserve public puzzle metadata across files and share codes. Show the certified board and proof count at the end of a solver trace.
@@ -13,7 +17,7 @@
 - Add canvas transforms and draft copies, live clue refresh, library difficulty and tag filters, and detail averaging for image puzzles.
 - Preserve newer saves and validate backups before replacing local data.
 
-## 1.0.0 — Release candidate
+## 1.0.0 — Historical release
 
 - Freeze the offline Studio with 40 built-in puzzles, 36 chapter levels, 12 achievements, the image workbench and a separate UTC daily challenge.
 - Ship the core and Studio as separate v1.0.0 candidate ZIPs. The core package exposes the existing solver and puzzle JSON v1.

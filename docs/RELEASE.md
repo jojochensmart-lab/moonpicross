@@ -2,14 +2,14 @@
 
 The GitHub v1.0.0 release points to `2c24df2441c10fcc454a3ee664cd194f9588e731` and supplies independent Studio and core ZIPs. The registry currently lists 0.1.0, the version used in the submission. The official registry documentation describes SemVer and the minimum MoonBit version required to publish a module at 1.0.0 or later. [GitHub release](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v1.0.0) · [Published module](https://mooncakes.io/docs/jojochensmart-lab/moonpicross) · [Registry version policy](https://docs.moonbitlang.com/en/stable/toolchain/moon/module.html#name)
 
-## Local packaging
+## Local packaging for the v1.0.1 candidate
 
 ~~~sh
 moon package --list
 moon package
 python tests/package_smoke.py
-python tests/release_zip.py canonicalize _build/publish/jojochensmart-lab-moonpicross-1.0.0.zip _build/moonpicross-1.0.0-source.zip
-python tests/package_smoke.py --canonical _build/moonpicross-1.0.0-source.zip
+python tests/release_zip.py canonicalize _build/publish/jojochensmart-lab-moonpicross-1.0.1.zip _build/moonpicross-1.0.1-source.zip
+python tests/package_smoke.py --canonical _build/moonpicross-1.0.1-source.zip
 node scripts/build-studio.mjs
 python scripts/reconcile-release.py studio _build/studio-preview
 ~~~

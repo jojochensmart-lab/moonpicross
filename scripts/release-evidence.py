@@ -18,7 +18,7 @@ from release_zip import canonicalize, compare, normalized, read_zip  # noqa: E40
 STUDIO = ("studio/index.html", "studio/app.js","studio/catalog.js","studio/storage.js","studio/image.js","studio/journey.js","studio/share.js","studio/daily.js","studio/daily-puzzles.js","studio/qr-encode.js","studio/qr-decode.js","studio/LICENSE-jsQR.txt","studio/LICENSE-qrcode-generator.txt", "studio/styles.css", "studio/engine.js", "LICENSE")
 KINDS = ("release", "source", "studio")
 SCRIPTS = ("scripts/release-evidence.py", "scripts/build-studio.mjs", "tests/release_zip.py",
-           "tests/package_smoke.py", "scripts/test-studio-files.mjs", "scripts/reconcile-release.py", ".moonignore", ".github/workflows/ci.yml",
+           "tests/package_smoke.py", "scripts/test-studio-files.mjs", "scripts/test-logic-oracle.mjs", "scripts/test-studio.mjs", "scripts/reconcile-release.py", ".moonignore", ".github/workflows/ci.yml",
            ".github/actions/setup-ci/action.yml")
 
 
@@ -55,7 +55,7 @@ def exercise_determinism(raw, target):
 
 def prepare(args):
     args.out.mkdir(parents=True, exist_ok=False)
-    prefix = args.label + "-v100-"
+    prefix = args.label + "-v101-"
     raw, source = [args.out / (prefix + kind + ".zip") for kind in KINDS[:2]]
     shutil.copyfile(args.raw, raw)
     canonicalize(raw, source)
@@ -90,7 +90,7 @@ def prepare(args):
 
 def prepare_studio(args):
     args.out.mkdir(parents=True, exist_ok=False)
-    prefix = args.label + "-v100-"
+    prefix = args.label + "-v101-"
     evidence = json.loads((args.core / (prefix + "core-manifest.json")).read_text(encoding="utf-8"))
     studio = args.out / (prefix + "studio.zip")
     with tempfile.TemporaryDirectory() as temp:
@@ -105,12 +105,12 @@ def prepare_studio(args):
 
 
 def bundle(directory, label):
-    manifest = directory / f"{label}-v100-manifest.json"
+    manifest = directory / f"{label}-v101-manifest.json"
     value = json.loads(manifest.read_text(encoding="utf-8"))
     if value["schema"] != 1 or value["label"] != label:
         raise ValueError(f"Unexpected manifest for {label}")
     for kind in KINDS:
-        path = directory / f"{label}-v100-{kind}.zip"
+        path = directory / f"{label}-v101-{kind}.zip"
         if archive_manifest(path) != value["archives"][kind]:
             raise ValueError(f"Archive disagrees with the manifest: {path.name}")
     return value
@@ -122,8 +122,8 @@ def reconcile(args):
     missing = []
     for label, directory in locations.items():
         for suffix in ("manifest.json", *(kind + ".zip" for kind in KINDS)):
-            if not (directory / f"{label}-v100-{suffix}").is_file():
-                missing.append(f"{label}/{label}-v100-{suffix}")
+            if not (directory / f"{label}-v101-{suffix}").is_file():
+                missing.append(f"{label}/{label}-v101-{suffix}")
     if missing:
         return {"classification": "C", "missing": missing}
     try:
@@ -138,8 +138,8 @@ def reconcile(args):
     for kind in KINDS:
         cases = {}
         for left, right in (("windows", "linux"), ("windows", "local"), ("linux", "local")):
-            detail = compare(locations[left] / f"{left}-v100-{kind}.zip",
-                             locations[right] / f"{right}-v100-{kind}.zip")
+            detail = compare(locations[left] / f"{left}-v101-{kind}.zip",
+                             locations[right] / f"{right}-v101-{kind}.zip")
             for item in detail["files"]:
                 item["difference"] = ("none" if item["content_equal"] else
                                       "lf-crlf-only" if item["equal_after_lf"] else
