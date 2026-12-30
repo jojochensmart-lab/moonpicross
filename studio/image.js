@@ -200,7 +200,9 @@ function processPhoto() {
       const threshold = $("photo-threshold").valueAsNumber;
       marks = values.map(value => Number(invert ? value>=threshold : value<threshold));
     }
-    photoMarks = cleanPhoto(marks,width,height,Number($("photo-noise").value),exactInputInteger($("photo-region").value));
+    const minimum = exactInputInteger($("photo-region").value);
+    if (!(minimum >= 1 && minimum <= 12)) throw Error("Choose a whole minimum region size from 1 to 12.");
+    photoMarks = cleanPhoto(marks,width,height,Number($("photo-noise").value),minimum);
     photoBoard(width,height);
     if (density) $("photo-density").textContent += " · target " + density + "%";
     $("photo-crop-info").textContent=Math.round(cw)+" × "+Math.round(ch)+" source pixels · "+
@@ -260,6 +262,7 @@ for (const input of $("photo-adjustments").querySelectorAll("input, select")) {
     const output = input.parentElement.querySelector("output");
     if (output) output.value = input.value;
     cancelAnimationFrame(photoFrame);
+    resetPhotoResult();
     photoFrame = requestAnimationFrame(processPhoto);
   };
 }
@@ -322,7 +325,7 @@ $("photo-editor").onclick = () => {
     height:photoPuzzle.rows.length,marks:entry.pattern, preview:true,undo:[],redo:[]};
   delete state.drafts[key].puzzle;
   delete state.drafts[key].pattern;
-  queueSave();
+  store();
   go("create",photoSaved ?? undefined);
 };
 photoControls();

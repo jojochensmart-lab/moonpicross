@@ -34,8 +34,8 @@ function award(journey, id) {
 function recordJourney(journey, score, entries) {
   const {id,hints,errors,elapsed,width,height} = score;
   if (!journey.finished.includes(id)) journey.finished.push(id);
-  journey.attempts++;
-  journey.elapsed += elapsed;
+  journey.attempts = addTally(journey.attempts,1,Number.MAX_SAFE_INTEGER);
+  journey.elapsed = addTally(journey.elapsed,elapsed,Number.MAX_SAFE_INTEGER);
   journey.recent = [...journey.recent.slice(-2), id];
   for (const [ok, badge] of [[journey.finished.length >= 1,"first"],[journey.finished.length >= 5,"five"],
     [journey.finished.length >= 20,"twenty"],[entries.every(entry => journey.finished.includes(entry.id)),"all"],

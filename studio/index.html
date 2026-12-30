@@ -24,6 +24,12 @@
   </div>
 </header>
 <main>
+  <div id="checkpoint" class="notice" hidden>
+    A recovery copy from <span id="checkpoint-time"></span> differs from this save.
+    Download your current backup before replacing it. Crash protection is paused until you choose.
+    <button id="review-checkpoint">Review recovery in Settings</button>
+    <button id="keep-current">Keep current save</button>
+  </div>
   <p id="notice" class="notice" role="status" hidden></p>
   <section id="library-page" data-page>
     <div class="hero">

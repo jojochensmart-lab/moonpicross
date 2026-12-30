@@ -20,9 +20,9 @@ function freshDaily() { return {progress:{},records:{}}; }
 function recordDaily(score,date) {
   const previous=state.daily.records[date];
   state.daily.records[date]={
-    attempts:(previous?.attempts ?? 0)+1,
-    clean:(previous?.clean ?? 0)+Number(score.errors===0),
-    hints:(previous?.hints ?? 0)+score.hints,
+    attempts:addTally(previous?.attempts ?? 0),
+    clean:addTally(previous?.clean ?? 0,Number(score.errors===0)),
+    hints:addTally(previous?.hints ?? 0,score.hints,Number.MAX_SAFE_INTEGER),
     best:isBetterScore(score,previous?.best) ? score : previous.best,
     first:previous?.first ?? score
   };

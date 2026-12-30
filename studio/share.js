@@ -132,7 +132,7 @@ function shareQR(code) {
   $("qr-status").textContent="Scan the QR with a camera app and paste the text, or import its PNG directly.";
 }
 let shareRevision=0, importRequest=0;
-for (const id of ["share-author","share-tags"]) $(id).oninput=()=>{clearShareOutput(); feedback("share-status","");};
+for (const id of ["share-author","share-tags"]) $(id).oninput=()=>{originalText.delete($(id)); clearShareOutput(); feedback("share-status","");};
 function clearShareOutput() {
   shareRevision++;
   $("share-output").value="";
@@ -154,18 +154,18 @@ function renderShare(id) {
     clearShareOutput();
     feedback("share-status","");
     const entry=state.custom.find(item=>item.id===select.value);
-    $("share-author").value=entry?.author ?? "";
-    $("share-tags").value=entry?.tags?.join(", ") ?? "";
+    putText("share-author",entry?.author ?? "");
+    putText("share-tags",entry?.tags?.join(", ") ?? "");
   };
   select.onchange();
 }
 $("build-share").onclick = async () => {
   const original=state.custom.find(entry=>entry.id===$("share-select").value);
   if (!original) return;
-  const tagText=$("share-tags").value;
+  const tagText=readText("share-tags");
   const tags=tagText===(original.tags ?? []).join(", ") ? [...(original.tags ?? [])] :
     tagText.split(",").map(text=>text.trim()).filter(Boolean);
-  const entry={...original,author:$("share-author").value,tags};
+  const entry={...original,author:readText("share-author"),tags};
   $("build-share").disabled=true;
   const revision=clearShareOutput();
   feedback("share-status","Verifying puzzle with MoonBit…");

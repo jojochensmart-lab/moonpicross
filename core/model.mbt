@@ -129,6 +129,17 @@ fn decode_puzzle(value : Json) -> Result[Puzzle, PuzzleError] {
   } catch {
     _ => return Err(InvalidFormat)
   }
+  for
+    key, size in {
+      "width": puzzle.cols.length(),
+      "height": puzzle.rows.length(),
+    } {
+    if fields.get(key) is Some(dim) {
+      guard dim is Number(n, ..) && json_integer(dim) && n == size.to_double() else {
+        return Err(InvalidDimensions)
+      }
+    }
+  }
   match puzzle.validate() {
     Ok(_) => Ok(puzzle)
     Err(e) => Err(e)

@@ -66,3 +66,72 @@ test "clue types and positions are checked before conversion" {
     assert_eq(@core.Puzzle::from_json(col), Err(@core.PuzzleError::InvalidClue))
   }
 }
+
+///|
+test "explicit dimensions agree with the clues before conversion" {
+  for bad in ["2", "1.00000000000000001", "null", "\"1\"", "true", "4294967297"] {
+    for key in ["width", "height"] {
+      let raw = "{\"version\":1,\"rows\":[[1]],\"cols\":[[1]],\"\{key}\":\{bad}}"
+      assert_true(@core.Puzzle::from_json(raw) is Err(_))
+    }
+  }
+  assert_true(
+    @core.Puzzle::from_json(
+      "{\"version\":1,\"rows\":[[2]],\"cols\":[[1],[1]],\"width\":2e0,\"height\":1.0}",
+    )
+    is Ok(_),
+  )
+}
+
+///|
+test "negative line cap invalid, zero exhausted" {
+  assert_eq(@core.line_patterns(1, [1], -1), Err(@core.Status::Invalid))
+  assert_eq(@core.line_patterns(1, [1], 0), Err(@core.Status::Budget))
+}
+
+///|
+test "witness is not proof after a node or scan cutoff" {
+  let lines = [[1], [1]]
+  let max = 2147483647
+  for nodes in 0..<=3 {
+    let limits : @core.Limits = { candidates: max, scans: max, nodes, }
+    let result = @core.solve_bounded(
+      lines,
+      lines,
+      limits,
+      trace=100,
+      max_depth=max,
+    )
+    assert_eq(
+      result.status,
+      if nodes == 3 {
+        @core.Status::Multiple
+      } else {
+        @core.Status::Budget
+      },
+    )
+    assert_eq(result.metrics.nodes, nodes)
+    assert_eq(result.first is Some(_), nodes >= 2)
+    assert_eq(
+      result.steps[result.steps.length() - 1].candidates,
+      (nodes - 1).max(0),
+    )
+    if nodes >= 2 {
+      let (rows, cols) = @core.clues(result.first.unwrap(), 2, 2)
+      assert_eq(rows, lines)
+      assert_eq(cols, lines)
+    }
+  }
+  let full = @core.solve(lines, lines, @core.Limits::default(), trace=100)
+  for scans in 0..<=full.metrics.scans {
+    let limits : @core.Limits = { candidates: max, nodes: max, scans, }
+    let r = @core.solve(lines, lines, limits, trace=1)
+    assert_eq(r.metrics.scans, scans)
+    if scans == full.metrics.scans {
+      assert_eq(r.status, @core.Status::Multiple)
+      assert_true(r.trace_truncated)
+    } else {
+      assert_eq(r.status, @core.Status::Budget)
+    }
+  }
+}

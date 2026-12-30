@@ -13,6 +13,26 @@ const maxTime = 365 * 24 * 60 * 60 * 1000;
 const freshState = () => ({version: saveVersion, daily:freshDaily(), drafts: {}, journey:freshJourney(), settings: {theme:"light", errors:true}, best:{}, custom: [], progress: {},
   favorites: [], recent: [], records: [], completed: []});
 
+const tallyLimit = 1_000_000;
+function addTally(value, increment = 1, limit = tallyLimit) {
+  if (increment <= limit - value) return value + increment;
+  feedback("notice","A statistics counter reached its maximum. Further increments are not recorded.","error");
+  return limit;
+}
+
+// HTML text inputs remove line breaks and textareas normalize CRLF. Preserve
+// original strings on a round trip unless the user edits that field.
+const originalText = new WeakMap();
+function putText(id, raw) {
+  const field = $(id);
+  field.value = raw;
+  originalText.set(field, {raw, display:field.value});
+}
+function readText(id) {
+  const field = $(id), original = originalText.get(field);
+  return original?.display === field.value ? original.raw : field.value;
+}
+
 function isBetterScore(candidate, best) {
   return !best || candidate.elapsed < best.elapsed ||
     (candidate.elapsed === best.elapsed && (candidate.errors < best.errors ||
@@ -100,7 +120,7 @@ function verifyState(source, builtins, validate) {
   const text = (v, min, max) => typeof v === "string" && v.length >= min && v.length <= max;
   const int = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
   const tally = v => object(v) && int(v.elapsed, maxTime) &&
-    ["errors", "hints", "undos"].every(k => int(v[k], 1000000));
+    ["errors", "hints", "undos"].every(k => int(v[k], tallyLimit));
   require(object(data) && [2,3,4].includes(data.version) && object(data.settings) &&
     ["light","dark"].includes(data.settings.theme));
   require(Array.isArray(data.custom) && data.custom.length <= puzzleLimit);
@@ -229,7 +249,7 @@ function verifyState(source, builtins, validate) {
       return {elapsed:value.elapsed,hints:value.hints,errors:value.errors,undos:value.undos};
     }
     for (const [date,record] of Object.entries(data.daily.records)) {
-      require(dailyDate(date)!==null && object(record) && int(record.attempts,1_000_000) && record.attempts>0 &&
+      require(dailyDate(date)!==null && object(record) && int(record.attempts,tallyLimit) && record.attempts>0 &&
         int(record.clean,record.attempts) && int(record.hints,Number.MAX_SAFE_INTEGER));
       const first=score(record.first),best=score(record.best);
       require(!isBetterScore(first,best) && record.hints>=Math.max(best.hints,first.hints) &&
@@ -240,4 +260,42 @@ function verifyState(source, builtins, validate) {
   return {version:saveVersion, drafts, journey, daily, settings:{theme:settings.theme, errors:settings.errors ?? true,
     zoom:settings.zoom, "draw-zoom":settings["draw-zoom"]}, best, custom, progress,
     favorites:ids(data.favorites), recent:ids(data.recent), completed:ids(data.completed), records};
+}
+
+// localStorage acknowledgement can precede the browser's disk flush. Keep
+// one strictly committed checkpoint, never silently prefer it over another save.
+let checkpointDB, divergentCheckpoint;
+async function openCheckpoint() {
+  if (!releaseWriter || storageLocked || newerSave || checkpointDB) return;
+  try {
+    const row = await new Promise((resolve,reject) => {
+      const open = indexedDB.open(storageKey + "-checkpoint",1);
+      open.onupgradeneeded = () => open.result.createObjectStore("snapshots");
+      open.onerror = () => reject(open.error);
+      open.onblocked = () => reject(Error("Recovery storage blocked"));
+      open.onsuccess = () => {
+        checkpointDB = open.result;
+        checkpointDB.onversionchange = () => { checkpointDB.close(); checkpointDB = null; };
+        const read = checkpointDB.transaction("snapshots").objectStore("snapshots").get("latest");
+        read.onerror = () => reject(read.error);
+        read.onsuccess = () => resolve(read.result);
+      };
+    });
+    if (row && typeof row.raw === "string" && row.raw !== currentRaw && Number.isFinite(row.time)) {
+      divergentCheckpoint = row.raw;
+      $("checkpoint-time").textContent = new Date(row.time).toLocaleString();
+      $("checkpoint").hidden = false;
+    }
+  } catch (error) { checkpointWarning(error); }
+}
+function checkpointWarning(error) {
+  feedback("notice","Crash recovery unavailable (" + error.name + "). Keep a backup in Settings.","error");
+}
+function checkpoint(raw) {
+  if (!checkpointDB || divergentCheckpoint) return;
+  try {
+    const tx = checkpointDB.transaction("snapshots","readwrite",{durability:"strict"});
+    tx.onabort = () => checkpointWarning(tx.error ?? Error("Recovery write failed"));
+    tx.objectStore("snapshots").put({raw,time:Date.now()},"latest");
+  } catch (error) { checkpointWarning(error); }
 }

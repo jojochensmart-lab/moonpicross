@@ -68,6 +68,7 @@ function store(next = state, replace = false) {
         throw Error("Another tab changed the saved data. Reload before saving.");
       }
       localStorage.setItem(storageKey, raw);
+      checkpoint(raw);
     }
     currentRaw = goodRaw = raw;
     storageLocked = dirty = false;
@@ -86,6 +87,22 @@ function flushSave() {
 }
 async function verifiedLibrary(raw, current = () => true) {
   const next = verifyState(raw, builtins, validate);
+  // Completed boards never belong in unfinished games or their undo stacks.
+  const puzzles = new Map([...builtins,...next.custom].map(entry => [entry.id, entry.puzzle]));
+  for (const progress of [next.progress, next.daily.progress]) {
+    for (const [id, saved] of Object.entries(progress)) {
+      const puzzle = progress === next.progress ? puzzles.get(id) : dailyEntry(id).puzzle;
+      const frames = [packMarks(saved.marks), ...saved.undo, ...saved.redo];
+      for (const packed of new Set(frames)) {
+        if (packed.includes("0")) continue;
+        const derived = engine("derive_grid",puzzle.cols.length,puzzle.rows.length,unpackMarks(packed).join(""));
+        if (JSON.stringify(derived.rows) === JSON.stringify(puzzle.rows) &&
+            JSON.stringify(derived.cols) === JSON.stringify(puzzle.cols)) {
+          throw new InvalidEnvelope("Invalid Studio backup: completed board in unfinished progress.");
+        }
+      }
+    }
+  }
   const checked = new Set();
   for (const entry of next.custom) {
     if (!current()) throw Error("Backup verification cancelled.");
@@ -167,7 +184,7 @@ let jobId = 0;
 const jobs = new Map();
 function stopWorker(message) {
   if (worker) {
-    worker.onerror = worker.onmessage = null;
+    worker.onerror = worker.onmessage = worker.onmessageerror = null;
     worker.terminate();
   }
   worker = undefined;
@@ -195,6 +212,7 @@ function compute(fn, ...args) {
         if (data.error) job.fail(Error(data.error));
         else job.done(data.result);
       };
+      worker.onmessageerror = () => stopWorker("Cannot read the puzzle engine response.");
       worker.onerror = () => stopWorker("The browser could not start the offline puzzle engine.");
     }
     const id = ++jobId;
@@ -203,7 +221,12 @@ function compute(fn, ...args) {
       done: value => { clearTimeout(timeout); resolve(value); },
       fail: error => { clearTimeout(timeout); reject(error); }
     });
-    worker.postMessage({id,fn,args});
+    try { worker.postMessage({id,fn,args}); }
+    catch (error) {
+      clearTimeout(timeout);
+      jobs.delete(id);
+      reject(error);
+    }
   });
 }
 async function analyze(puzzle, trace = false) {
@@ -436,7 +459,9 @@ function grid(container, width, height, clues, onMark, strokeControls) {
           longPress = false;
           if (event.pointerType !== "touch" || stroke?.handlesTouch()) return;
           const {clientX:x, clientY:y} = event;
+          const epoch = routeVersion;
           press = {x,y,timer:setTimeout(() => {
+            if (!node.isConnected || routeVersion !== epoch || document.hidden) return;
             longPress = true;
             onMark(index, 0);
           }, 420)};
@@ -537,13 +562,13 @@ function saveProgress() {
   const {entry, marks, errors, hints, undos} = game;
   const progress = entry.daily ? state.daily.progress : state.progress;
   progress[entry.id] = {marks, errors, hints, undos, elapsed:Math.round(elapsed()), paused:game.paused, ...packHistory(game)};
-  queueSave();
+  store();
 }
 function newProgress(length) {
   return {paused:false, marks:Array(length).fill(-1), elapsed:0, errors:0, hints:0, undos:0};
 }
 function resetGame(entry, solution, saved) {
-  game = {entry, solution, ...(saved ?? newProgress(solution.length)),
+  game = {revision:0, entry, solution, ...(saved ?? newProgress(solution.length)),
     ...(saved ? unpackHistory(saved) : {undo:[],redo:[]}), flag:-1, hinted:-1, reveal:false, preview:null, analysis:null, done:false};
   $("trace").open = false;
   $("trace").hidden = true;
@@ -618,6 +643,7 @@ function markMany(indices, value, hint = false) {
   if (!game || game.done || game.paused || game.preview) return;
   const changed = indices.filter(index => game.marks[index] !== value);
   if (!changed.length) return;
+  game.revision++;
   remember(game.undo, game.marks);
   game.redo = [];
   game.marks = game.marks.slice();
@@ -625,12 +651,12 @@ function markMany(indices, value, hint = false) {
   for (const index of changed) {
     game.marks[index] = value;
     if (!hint && value !== -1 && value !== game.solution[index]) {
-      game.errors++;
+      game.errors = addTally(game.errors);
       game.flag = index;
     }
   }
   const wrong = game.flag !== -1;
-  if (hint) { game.hints++; game.hinted = changed[0]; }
+  if (hint) { game.hints = addTally(game.hints); game.hinted = changed[0]; }
   renderGame();
   if (completeGame()) return;
   feedback("status", wrong && state.settings.errors ? "That mark conflicts with the solution." : hint ? "One cell revealed. The highlighted cell now matches the solution." : "", wrong && state.settings.errors ? "error" : "");
@@ -673,7 +699,8 @@ async function startGame(entry, epoch) {
 }
 function gameHistory(redo) {
   if (!game || game.done || game.paused || game.preview || !restoreHistory(game, redo)) return;
-  if (!redo) game.undos++;
+  game.revision++;
+  if (!redo) game.undos = addTally(game.undos);
   game.flag = game.hinted = -1;
   renderGame();
   feedback("status", redo ? "Move redone." : "Move undone.");
@@ -682,6 +709,7 @@ function gameHistory(redo) {
 $("pause-game").onclick = () => {
   if (!game || game.done || game.preview) return;
   if (!game.paused) pause();
+  game.revision++;
   game.paused = !game.paused;
   resume();
   saveProgress();
@@ -779,12 +807,12 @@ $("solve").onclick = async () => {
     renderGame();
     return;
   }
-  const current = game;
+  const current = game, revision = ++game.revision;
   $("solve").disabled = true;
   feedback("status", "Building a solver trace…");
   try {
     const report = await analyze(current.entry.puzzle, true);
-    if (game !== current || game.paused) return;
+    if (game !== current || game.revision !== revision || game.paused) return;
     pause();
     game.analysis = report;
     renderTrace(report.first.length ? null : 0);
@@ -795,7 +823,7 @@ $("solve").onclick = async () => {
     feedback("status", (report.first.length ? "Solution preview. " : "") +
       (statusText[report.status] ?? report.status) + " · Your marks and result are unchanged.");
   } catch (error) {
-    if (game === current) {
+    if (game === current && game.revision === revision) {
       game.preview = game.analysis = null;
       $("trace").hidden = true;
       resume();
@@ -810,8 +838,8 @@ function setDrawing(width, height, entry, solution, key, history = {undo:[], red
     report:null,puzzle:null,revision:0,busy:false};
   $("width").value = width;
   $("height").value = height;
-  $("puzzle-name").value = entry?.name ?? "";
-  $("description").value = entry?.description ?? "";
+  putText("puzzle-name",entry?.name ?? "");
+  putText("description",entry?.description ?? "");
   const value = (index,force) => force === 0 || $("draw-erase").checked || drawing.marks[index] === 1 ? -1 : 1;
   const commit = (indices,mark) => {
     const next = drawing.marks.slice();
@@ -855,8 +883,8 @@ function copyDrawing(width,height,resize) {
     return;
   }
   captureDraft();
-  const entry = {...drawing.extras,name:(( $("puzzle-name").value || "Untitled").slice(0,73)+" (copy)"),
-    description:$("description").value};
+  const entry = {...drawing.extras,name:(( readText("puzzle-name") || "Untitled").slice(0,73)+" (copy)"),
+    description:readText("description")};
   const {width:oldWidth,height:oldHeight,marks} = drawing;
   const next = Array.from({length:width*height},(_,i)=>{
     const row=Math.floor(i/width), col=i%width;
@@ -897,9 +925,9 @@ function captureDraft() {
   drawing.key ??= crypto.randomUUID();
   delete state.drafts[drawing.key];
   state.drafts[drawing.key] = {width,height,id,...drawing.extras,marks:packMarks(marks),preview:Boolean(puzzle),
-    name:$("puzzle-name").value,description:$("description").value,...packHistory(drawing)};
+    name:readText("puzzle-name"),description:readText("description"),...packHistory(drawing)};
   listDrafts();
-  queueSave();
+  store();
 }
 function restoreDraft(key) {
   const draft = state.drafts[key];
@@ -925,12 +953,23 @@ $("discard-draft").onclick = () => {
   setDrawing(5, 5);
   if (id) {
     const entry = state.custom.find(item => item.id === id);
-    if (entry) populateEditor(entry, () => route === "create" && !drawing.key, false).catch(error =>
-      feedback("create-status", error.message, "error"));
+    const current = drawing, revision = drawing.revision, epoch = routeVersion;
+    const valid = () => current === drawing && revision === drawing.revision && epoch === routeVersion;
+    if (entry) populateEditor(entry, valid, false).catch(error => {
+      if (valid()) feedback("create-status", error.message, "error");
+    });
   }
   listDrafts();
 };
-for (const id of ["puzzle-name","description"]) $(id).oninput = captureDraft;
+for (const id of ["puzzle-name","description"]) $(id).oninput = () => {
+  originalText.delete($(id));
+  drawing.revision++;
+  if (drawing.busy) feedback("create-status", "Edit kept. Previous calculation cancelled.");
+  drawing.busy = false;
+  drawing.savedId = null;
+  drawControls();
+  captureDraft();
+};
 
 function drawControls() {
   $("draw-undo").disabled = !drawing.undo.length;
@@ -980,7 +1019,13 @@ $("edit").onclick = () => {
   captureDraft();
 };
 for (const [id, redo] of [["draw-undo",false],["draw-redo",true]]) {
-  $(id).onclick = () => { if (restoreHistory(drawing, redo)) { invalidateDrawing(); captureDraft(); } };
+  $(id).onclick = () => {
+    if (!restoreHistory(drawing, redo)) return;
+    const preview = Boolean(drawing.puzzle);
+    invalidateDrawing();
+    if (preview) previewDrawing();
+    captureDraft();
+  };
 }
 $("derive").onclick = () => {
   try {
@@ -990,8 +1035,8 @@ $("derive").onclick = () => {
   } catch (error) { feedback("create-status", error.message, "error"); }
 };
 $("verify").onclick = async () => {
-  const current = drawing, revision = drawing.revision;
-  const valid = () => drawing === current && current.revision === revision;
+  const current = drawing, revision = ++drawing.revision, epoch = routeVersion;
+  const valid = () => drawing === current && current.revision === revision && epoch === routeVersion;
   try {
     const puzzle = previewDrawing();
     captureDraft();
@@ -1008,8 +1053,8 @@ $("verify").onclick = async () => {
 };
 function draftEntry() {
   return {id:drawing.id, ...drawing.extras,
-    ...(drawing.extras.source === "image" ? {pattern:packMarks(drawing.marks.map(bit=>Number(bit===1)))} : {}), name:$("puzzle-name").value.trim() ? $("puzzle-name").value : "Untitled puzzle",
-    description:$("description").value, puzzle:drawing.puzzle};
+    ...(drawing.extras.source === "image" ? {pattern:packMarks(drawing.marks.map(bit=>Number(bit===1)))} : {}), name:readText("puzzle-name").trim() ? readText("puzzle-name") : "Untitled puzzle",
+    description:readText("description"), puzzle:drawing.puzzle};
 }
 $("export-custom").onclick = () => exportPuzzle(draftEntry());
 $("save-custom").onclick = () => {
@@ -1065,35 +1110,35 @@ async function populateEditor(entry, isCurrent, autosave = true) {
   if (JSON.stringify(derived) !== JSON.stringify(entry.puzzle)) throw Error("The drawing does not reproduce the imported clues.");
   showDrawingReport(report);
   if (autosave) captureDraft();
+  return true;
 }
-let loadRequest = 0;
 $("load").onchange = async event => {
   const file = event.target.files[0];
   event.target.value = "";
   if (!file) return;
-  const current = drawing, revision = current.revision, epoch = routeVersion;
+  const current = drawing, revision = ++current.revision, epoch = routeVersion;
   const valid = () => current === drawing && revision === drawing.revision && epoch === routeVersion;
-  const request = ++loadRequest;
-  const latest = () => valid() && request === loadRequest;
+  current.busy = false;
+  drawControls();
   feedback("create-status", "Validating puzzle file…");
   try {
     const raw = await readFile(file, 32768);
     const puzzle = validate(raw);
-    if (latest()) await populateEditor({...metadata(raw), puzzle}, latest);
+    if (valid()) await populateEditor({...metadata(raw), puzzle}, valid);
   } catch (error) {
-    if (latest()) feedback("create-status", error.message, "error");
+    if (valid()) feedback("create-status", error.message, "error");
   }
 };
 $("generate").onclick = async () => {
-  const width = Number($("size").value), height = Number($("gen-height").value || width);
-  const seed = exactInputInteger($("seed").value), density = Number($("density").value);
+  const width = exactInputInteger($("size").value), height = exactInputInteger($("gen-height").value || $("size").value);
+  const seed = exactInputInteger($("seed").value), density = exactInputInteger($("density").value);
   if (![width,height].every(n => Number.isInteger(n) && n >= 5 && n <= 20) ||
       !Number.isInteger(density) || density < 20 || density > 75 ||
       !Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
     feedback("create-status", "Use dimensions 5–20, density 20–75%, and an unsigned 32-bit seed.", "error");
     return;
   }
-  const current = drawing, revision = current.revision, epoch = routeVersion;
+  const current = drawing, revision = ++current.revision, epoch = routeVersion;
   const valid = () => current === drawing && revision === drawing.revision && epoch === routeVersion;
   current.busy = true;
   drawControls();
@@ -1109,8 +1154,8 @@ $("generate").onclick = async () => {
       throw Error(`No matching unique puzzle in 24 attempts. Solver outcomes: ${counts.Budget ?? 0} budget limits, ${counts.Multiple ?? 0} multiple solutions, ${counts.NoSolution ?? 0} no solution, ${counts.Unique ?? 0} unique. Try another seed, size or complexity.`);
     }
     if (result.error) throw Error(result.error);
-    await populateEditor({name:`Seed ${seed}`, description:"", puzzle:result.puzzle}, valid);
-    if (drawing !== current && epoch === routeVersion) feedback("create-status",
+    const applied = await populateEditor({name:`Seed ${seed}`, description:"", puzzle:result.puzzle}, valid);
+    if (applied && epoch === routeVersion) feedback("create-status",
       `Unique puzzle generated in ${result.attempts} attempts. Fill: ${Math.round(
         100 * result.puzzle.rows.flat().reduce((sum,v) => sum+v,0) / (width*height))}% (target ${density}%).` +
       (result.closest ? " Closest verified match within the attempt limit." : ""), "success");
@@ -1154,20 +1199,43 @@ $("backup").onclick = () => {
 $("preserved-backup").onclick = () => {
   if (storageLocked && currentRaw != null) downloadJSONText("moonpicross-preserved-save.json",currentRaw);
 };
-$("restore").onchange = async event => {
-  const request = ++backupRequest;
+function finishRecovery() {
+  if (!divergentCheckpoint) return;
+  divergentCheckpoint = undefined;
+  $("checkpoint").hidden = true;
+  checkpoint(currentRaw);
+}
+$("keep-current").onclick = () => {
+  if (!confirm("Keep the current data and discard the recovery copy?")) return;
+  if (store()) {
+    backupRequest++;
+    pendingBackup = undefined;
+    $("apply-backup").hidden = true;
+    finishRecovery();
+  }
+};
+$("review-checkpoint").onclick = () => {
+  if (route === "settings") reviewBackup(() => divergentCheckpoint);
+  else go("settings","recovery");
+};
+$("restore").onchange = event => {
   const file = event.target.files[0];
   event.target.value = "";
-  if (!file) return;
+  if (file) reviewBackup(() => readFile(file, backupLimit));
+};
+async function reviewBackup(read) {
+  const request = ++backupRequest;
   pendingBackup = undefined;
   $("apply-backup").hidden = true;
   try {
-    const raw = await readFile(file, backupLimit);
+    const raw = await read();
     if (request !== backupRequest) return;
     const verified = await verifiedLibrary(raw, () => request === backupRequest);
     if (request !== backupRequest) return;
     pendingBackup = verified;
-    feedback("notice", "Backup is valid. Confirm replacement to apply it.");
+    feedback("notice", "Backup is valid. Confirm replacement to apply it. " +
+      verified.custom.length + " custom puzzles, " + Object.keys(verified.drafts).length + " drafts, " +
+      (Object.keys(verified.progress).length + Object.keys(verified.daily.progress).length) + " games in progress.");
     $("apply-backup").hidden = false;
   } catch (error) {
     if (request === backupRequest) feedback("notice", "Backup rejected. " + error.message, "error");
@@ -1177,6 +1245,7 @@ $("apply-backup").onclick = () => {
   if (!pendingBackup || !store(pendingBackup, true)) return;
   $("preserved-backup").hidden = true;
   state = pendingBackup;
+  finishRecovery();
   photoSaved = null;
   photoControls();
   pendingBackup = undefined;
@@ -1218,6 +1287,7 @@ function routePage() {
     if (link.dataset.route === (next === "play" ? "library" : next)) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  if (next === "settings" && id === "recovery" && divergentCheckpoint) reviewBackup(() => divergentCheckpoint);
   const entry = allPuzzles().find(item => item.id === id);
   if (next === "play") {
     if (mode === "daily") {
@@ -1283,6 +1353,7 @@ window.addEventListener("pagehide", () => { pause(); saveProgress(); flushSave()
 window.addEventListener("pageshow", async event => {
   if (event.persisted) {
     await claimWriter();
+    await openCheckpoint();
     if (!releaseWriter) feedback("notice",writerMessage(),"error");
   }
   resume();
@@ -1308,7 +1379,7 @@ for (const [id,board] of zoomControls) {
 }
 document.addEventListener("DOMContentLoaded", async () => {
   document.body.inert = true;
-  try { await claimWriter(); await loadState(); }
+  try { await claimWriter(); await loadState(); await openCheckpoint(); }
   finally { document.body.inert = false; }
   if (!releaseWriter && !$("notice").textContent) feedback("notice",writerMessage(),"error");
   $("preserved-backup").hidden = !storageLocked || currentRaw == null;

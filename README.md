@@ -85,6 +85,7 @@ Use Share to create a text code, QR image or puzzle card. The Daily page provide
 - If the board will not scroll while drawing, switch off **Touch draw mode** and pan inside the board. Use the cell-size slider if clues or cells are too large.
 - If a puzzle says **Multiple solutions** or **Budget**, adjust the drawing, crop or threshold and verify again. Studio saves a new puzzle only after a unique solution is proven.
 - The first open Studio tab holds the local save lock. Other tabs can export session data as a backup. Close the writer and reload another tab to save there. A browser without Web Locks can still export backups.
+- After a crash, if the local save differs from the IndexedDB recovery copy, download your current backup first. Choose **Review recovery in Settings** to validate the copy before replacement, or **Keep current save** to discard the copy. Writes still in flight at termination may be lost.
 - If a backup is rejected, the existing save is preserved. If Studio says the data requires a newer version, use **Download backup** to copy the original and continue in that version.
 - On a phone, check scroll and drawing in both orientations, long press with touch drawing off, file import and export, QR image import, and restoring a backup after reopening the browser. Test all of these directly in Android Chrome and iOS Safari before claiming device support.
 
@@ -101,7 +102,13 @@ moon run examples/unique --target wasm-gc
 moon run examples/generate --target wasm-gc
 node scripts/build-studio.mjs
 node scripts/test-studio.mjs
+node scripts/test-logic-oracle.mjs
+node scripts/test-studio-files.mjs --logic
+node scripts/test-studio-files.mjs --crash
+node scripts/test-studio-files.mjs --crash --play
 ~~~
+
+The browser regressions use disposable profiles and Edge on Windows. Set MOONPICROSS_EDGE to a Chromium executable for another browser. The crash tests terminate only their own browser process and reopen its profile.
 
 For an offline source build, open studio/index.html after building. To create a local Studio ZIP and SHA256 manifest, run `python scripts/reconcile-release.py studio _build/studio-preview` with an unused destination. Run `node scripts/test-studio.mjs --survey` to include a fixed-seed sample of solve times, search nodes and generation outcomes. The core is in core/, the JavaScript boundary is in webapi/, and the static site is in studio/. [GitHub CI](https://github.com/jojochensmart-lab/moonpicross/actions/workflows/ci.yml) includes Windows Native as well as JS and Wasm GC.
 

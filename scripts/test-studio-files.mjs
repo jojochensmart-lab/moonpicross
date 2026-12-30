@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-async function waitFor(check, label = "browser response") {
-  const deadline = Date.now() + 15000;
+async function waitFor(check, label = "browser response", timeout = 15000) {
+  const deadline = Date.now() + timeout;
   do {
     try {
       const result = await check();
@@ -23,9 +23,13 @@ async function waitFor(check, label = "browser response") {
 const edge = process.env.MOONPICROSS_EDGE ?? join(process.env["ProgramFiles(x86)"],
   "Microsoft", "Edge", "Application", "msedge.exe");
 await mkdir("_build", { recursive: true });
-const folder = await mkdtemp(resolve("_build/edge-files-"));
+const playCrash = process.argv.includes("--play");
+const resumeCrash = process.argv.includes("--resume-crash");
+const crash = process.argv.includes("--crash");
+const logic = process.argv.includes("--logic");
+const folder = resumeCrash ? process.env.STUDIO_CRASH_TEST_FOLDER : await mkdtemp(resolve("_build/edge-files-"));
 const downloads = join(folder, "downloads");
-await mkdir(downloads);
+await mkdir(downloads,{recursive:true});
 const source = join(folder, "source.json");
 const puzzle = { version: 1, rows: [[2]], cols: [[1], [1]] };
 await writeFile(source, JSON.stringify(puzzle));
@@ -50,7 +54,8 @@ try {
   }, "browser DevToolsActivePort");
   const page = await waitFor(async () => {
     if (browser.exitCode !== null) throw new Error("Browser exited before DevTools target discovery: " + browser.exitCode);
-    const response = await fetch("http://127.0.0.1:" + port + "/json/list",
+    const activePort = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0];
+    const response = await fetch("http://127.0.0.1:" + activePort + "/json/list",
       {signal: AbortSignal.timeout(3000)});
     return (await response.json()).find(target => new URL(target.url).pathname.endsWith("/studio/index.html"));
   }, "Studio DevTools target");
@@ -139,6 +144,150 @@ try {
   const indexBoard = () => evaluate("document.querySelectorAll('#board button.cell').forEach((node,i)=>node.dataset.probeIndex=i)");
   await waitFor(() => evaluate('document.readyState === "complete" && !!document.querySelector("#builtins .card")'));
   await count("#builtins .card", 40);
+  if (crash || resumeCrash) {
+    if (resumeCrash && await evaluate('!!document.querySelector("#checkpoint:not([hidden])")')) {
+      await click("#review-checkpoint");
+      await has("#notice","Backup is valid");
+      await click("#apply-backup");
+      await has("#notice","Backup restored");
+      console.log("Recovered from confirmed disk checkpoint");
+    }
+    await go(playCrash ? "play/diamond" : "create");
+    await count(playCrash ? "#board .cell" : "#drawing .cell",25);
+    if (crash) {
+      if (playCrash) {
+        await evaluate('const playCells=document.querySelectorAll("#board .cell"); playCells[2].click(); playCells[6].click()');
+      } else {
+        await click("#drawing .cell");
+        await waitFor(()=>evaluate('Object.values(JSON.parse(localStorage.getItem(storageKey) || "{}").drafts || {}).some(d=>d.marks[0]==="2")'));
+        await click("#drawing .cell:nth-child(2)");
+      }
+      await delay(350);
+      const exited=once(browser,"exit",{signal:AbortSignal.timeout(5000)});
+      browser.kill("SIGKILL");
+      await exited;
+      const result=spawnSync(process.execPath,[process.argv[1],"--resume-crash",...(playCrash ? ["--play"] : [])],{
+        env:{...process.env,STUDIO_CRASH_TEST_FOLDER:folder},windowsHide:true,stdio:"inherit",timeout:45000
+      });
+      assert.equal(result.status,0,"fresh browser must recover both edits and the lock");
+    } else if (playCrash) {
+      const recovered=await evaluate("[game.marks[2], game.marks[6], game.undo.length, !!releaseWriter]");
+      console.log("Crash recovery (game)",JSON.stringify(recovered));
+      assert.deepEqual(recovered,[1,1,2,true]);
+      await click("#undo");
+      assert.deepEqual(await evaluate("[game.marks[2],game.marks[6]]"),[1,-1]);
+    } else {
+      const recovered=await evaluate("[drawing.marks.slice(0,2),drawing.undo.length,!!releaseWriter]");
+      console.log("Crash recovery (two marks, undo count, writer lock)",JSON.stringify(recovered));
+      assert.deepEqual(recovered,[[1,1],2,true]);
+      await click("#draw-undo");
+      assert.deepEqual(await evaluate("drawing.marks.slice(0,2)"),[1,-1]);
+    }
+  } else if (logic) {
+    const failures=[];
+    function check(label,actual,expected) {
+      console.log(label, JSON.stringify(actual));
+      try { assert.deepEqual(actual,expected,label); }
+      catch(error) { failures.push(error); }
+    }
+    await go("create"); await count("#drawing .cell",25);
+    await click("#drawing .cell"); await click("#derive"); await click("#drawing .cell:nth-child(2)");
+    await click("#draw-undo");
+    check("live clues after undo",await evaluate('drawing.puzzle?.rows[0] ?? null'),[1]);
+    await click("#draw-redo");
+    check("live clues after redo",await evaluate('drawing.puzzle?.rows[0] ?? null'),[2]);
+    await fill("size","5.00000000000000001");
+    await click("#generate");
+    await waitFor(()=>evaluate("!drawing.busy"));
+    check("fractional dimensions rejected",await evaluate('$("create-status").classList.contains("error")'),true);
+    await fill("size","5");
+    // Start two genuine requests in one task, so the earlier Worker cannot finish before the input event.
+    await evaluate('document.getElementById("generate").click(); $("puzzle-name").value="Unsaved work"; $("puzzle-name").dispatchEvent(new Event("input"))');
+    await waitFor(()=>evaluate('!drawing.busy && jobs.size===0'));
+    check("edits supersede old generation",await evaluate('$("puzzle-name").value'),"Unsaved work");
+    await evaluate('worker?.terminate(); stopWorker("test setup"); const originalPost=Worker.prototype.postMessage; Worker.prototype.postMessage=function(){throw new DOMException("test failure","DataCloneError")}; $("verify").click(); Worker.prototype.postMessage=originalPost');
+    await waitFor(()=>evaluate('!drawing.busy'));
+    check("worker send failure leaves no job",await evaluate("jobs.size"),0);
+    await click("#verify"); await has("#create-status","Unique solution");
+    for (const [action,expected] of [["rotate",[23,24]],["invert",Array.from({length:23},(_,i)=>i)],["invert",[23,24]],["mirror",[20,21]]]) {
+      await fill("draw-transform",action);
+      await evaluate('$("draw-transform").dispatchEvent(new Event("change"))');
+      const bits=Array.from({length:25},(_,i)=>Number(expected.includes(i)));
+      check("transform "+action,await evaluate("drawing.marks.map(v=>Number(v===1))"),bits);
+      check("transform clues "+action,await evaluate("drawing.puzzle"),await evaluate('engine("derive_grid",5,5,"'+bits.join("")+'")'));
+    }
+    await go("play/diamond"); await count("#board .cell",25);
+    await evaluate('$("solve").click(); $("board").querySelector(".cell").click()');
+    await waitFor(()=>evaluate("jobs.size===0"));
+    check("play edit supersedes old trace",await evaluate("!!game.preview"),false);
+    if (await evaluate("!!game.preview")) await click("#solve");
+    await click("#undo");
+    await evaluate('document.querySelectorAll("#board .cell")[24].dispatchEvent(new PointerEvent("pointerdown",{pointerType:"touch"}))');
+    await go("play/tulip"); await waitFor(()=>evaluate("game?.entry.id==='tulip'"));
+    await delay(500);
+    check("previous board long press cancelled",await evaluate('game.marks.every(n=>n===-1)'),true);
+    if (await evaluate("game.undo.length")) await click("#undo");
+    await go("settings"); await waitFor(()=>evaluate('route==="settings"'));
+    const raw=await evaluate("JSON.stringify(state)");
+    const file=join(folder,"forged-progress.json");
+    const forged=JSON.parse(raw);
+    forged.progress.diamond={marks:[..."0010001110111110111000100"].map(Number),hints:0,errors:0,elapsed:0,undos:0,undo:[],redo:[]};
+    await writeFile(file,JSON.stringify(forged));
+    await chooseFile(file,"#restore");
+    await waitFor(()=>evaluate('/Backup (is valid|rejected)/.test($("notice").textContent)'));
+    check("completed game injected as progress rejected",await evaluate('$("apply-backup").hidden'),true);
+    await evaluate('feedback("notice","")');
+    const fakeUndo=JSON.parse(raw);
+    fakeUndo.progress.diamond.undo=[forged.progress.diamond.marks.map(bit=>bit+1).join("")];
+    await writeFile(file,JSON.stringify(fakeUndo));
+    await chooseFile(file,"#restore");
+    await waitFor(()=>evaluate('/Backup (is valid|rejected)/.test($("notice").textContent)'));
+    check("completed history rejected",await evaluate('$("apply-backup").hidden'),true);
+    await evaluate('feedback("notice","")');
+    const nested=JSON.parse(raw);
+    nested.extra=JSON.parse("[".repeat(1000)+"0"+"]".repeat(1000));
+    await writeFile(file,JSON.stringify(nested)); await chooseFile(file,"#restore"); await has("#notice","nesting limit");
+    assert.equal(await evaluate("JSON.stringify(state)"),raw);
+    await evaluate('const priorStorage=Object.getOwnPropertyDescriptor(window,"localStorage");Object.defineProperty(window,"localStorage",{configurable:true,get(){throw new DOMException("Access denied","SecurityError")}});$("error-feedback").click()');
+    await has("#notice","Autosave failed");
+    await evaluate('Object.defineProperty(window,"localStorage",priorStorage); true');
+    await go("image"); await waitFor(()=>evaluate('route==="image"'));
+    const png=join(folder,"solid.png");
+    const bytes=await evaluate('document.createElement("canvas").toDataURL().split(",")[1]');
+    await writeFile(png,Buffer.from(bytes,"base64"));
+    await chooseFile(png,"#photo-file"); await count("#photo-board .cell",100);
+    await click("#photo-verify"); await has("#photo-status","Unique solution");
+    check("photo review invalidated before next frame",await evaluate('$("photo-threshold").value="40"; $("photo-threshold").dispatchEvent(new Event("input")); $("photo-save").disabled'),true);
+    await evaluate('$("photo-region").value="1.5"; $("photo-region").dispatchEvent(new Event("input"));');
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+    check("photo region rejects fractions",await evaluate('!photoPuzzle && $("photo-status").classList.contains("error")'),true);
+    await go("create"); await waitFor(()=>evaluate('route==="create"'));
+    const meta={name:"A\nB",description:"row\r\ncolumn",author:"Li\nWu",tags:["blue\nsky"]};
+    const multi=join(folder,"metadata.json");
+    await writeFile(multi,JSON.stringify({...puzzle,...meta}));
+    await chooseFile(multi); await has("#create-status","Unique solution");
+    await click("#save-custom"); await has("#create-status","Saved");
+    const mid=await evaluate("drawing.id");
+    await go("share/"+mid); await waitFor(()=>evaluate('route==="share"'));
+    await click("#build-share"); await has("#share-status","Share code ready");
+    const shared=await evaluate('decodeShare($("share-output").value)');
+    for (const key of Object.keys(meta)) check("unaltered "+key, shared[key],meta[key]);
+    await go("play/diamond"); await waitFor(()=>evaluate('game?.entry.id==="diamond"'));
+    await evaluate('game.errors=1000000; $("board").querySelector(".cell").click(); flushSave()');
+    check("counter limit keeps a reloadable save",await evaluate('JSON.parse(localStorage.getItem(storageKey)).progress.diamond.errors<=1000000'),true);
+    if (failures.length) throw new AggregateError(failures,"Studio logic regressions");
+    {
+      // Abrupt worker termination produces no error event. Exercise the real watchdog.
+      await evaluate('$("solve").click();worker.terminate()');
+      await waitFor(()=>evaluate('$("status").textContent.includes("timed out")'),"Worker timeout",25000);
+      assert.equal(await evaluate("jobs.size"),0);
+      await click("#solve"); await has("#status","Solution preview");
+      await click("#solve");
+      assert.equal(await evaluate("game.preview"),null);
+      console.log("Worker timeout and restart passed");
+    }
+    console.log("Studio logic checks passed");
+  } else {
   const homeShot = await send("Page.captureScreenshot");
   await writeFile(join(folder, "library.png"), Buffer.from(homeShot.data, "base64"));
   await click('[data-id="diamond"] .card-head button');
@@ -1085,6 +1234,7 @@ try {
   assert.equal(await evaluate('jobs.size'),0);
   passed = true;
   console.log("Studio product and disk round trip passed: " + folder);
+  }
 } finally {
   if (socket?.readyState === WebSocket.OPEN && browser.exitCode === null) {
     try {

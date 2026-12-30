@@ -110,6 +110,9 @@ pub fn line_patterns(
   clue : Array[Int32],
   cap : Int32,
 ) -> Result[Array[Int32], Status] {
+  if cap < 0 {
+    return Err(Invalid)
+  }
   Ok(patterns(n, clue, cap.min(300000))) catch {
     InvalidInput => Err(Invalid)
     Exhausted => Err(Budget)
