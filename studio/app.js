@@ -180,6 +180,12 @@ function generateRectangle(width, height, seed, density, level, symmetric = fals
 }
 
 let worker;
+// WebKit fetches the blob asynchronously after the Worker constructor returns.
+let workerURL;
+function releaseWorkerURL() {
+  if (workerURL) URL.revokeObjectURL(workerURL);
+  workerURL = undefined;
+}
 let jobId = 0;
 const jobs = new Map();
 function stopWorker(message) {
@@ -188,6 +194,7 @@ function stopWorker(message) {
     worker.terminate();
   }
   worker = undefined;
+  releaseWorkerURL();
   for (const job of jobs.values()) job.fail(Error(message));
   jobs.clear();
 }
@@ -201,11 +208,13 @@ function compute(fn, ...args) {
         self.onmessage = ({data:{id,fn,args}}) => {
           try { self.postMessage({id,result:JSON.parse(self[fn](...args))}); }
           catch (error) { self.postMessage({id,error:error.message}); }
-        };`;
-      const url = URL.createObjectURL(new Blob([body], {type:"text/javascript"}));
-      try { worker = new Worker(url); }
-      finally { URL.revokeObjectURL(url); }
+        };
+        self.postMessage({ready:true});`;
+      workerURL = URL.createObjectURL(new Blob([body], {type:"text/javascript"}));
+      try { worker = new Worker(workerURL); }
+      catch (error) { releaseWorkerURL(); throw error; }
       worker.onmessage = ({data}) => {
+        if (data.ready) { releaseWorkerURL(); return; }
         const job = jobs.get(data.id);
         if (!job) return;
         jobs.delete(data.id);

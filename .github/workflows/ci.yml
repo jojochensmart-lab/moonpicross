@@ -62,8 +62,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-ci
-      - run: python -X utf8 tests/oracle.py
-      - run: moon fmt --check
+      - name: Regenerate independent Oracle and run moon fmt --check in isolation
+        run: python -X utf8 tests/oracle.py
+      - name: Require unchanged sources before build
+        run: git diff --exit-code HEAD -- core demo examples webapi moon.mod
       - run: moon check --target wasm-gc
       - run: moon build --target wasm-gc
       - run: moon test --target wasm-gc

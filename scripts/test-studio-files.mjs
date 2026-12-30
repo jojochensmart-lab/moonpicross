@@ -256,6 +256,10 @@ try {
     assert.deepEqual(exported,{...puzzle,name:"Imported puzzle",description:""});
     console.log("Black-box review passed: play, 15 rejected files, unchanged backup, Budget recovery and JSON export");
   } else if (logic) {
+    // Worker construction is synchronous, loading its blob is not.
+    assert.equal(await evaluate('(()=>{const p=compute("derive_grid",1,1,"1"); window.warmed=p; return !!workerURL})()'),true);
+    await evaluate("window.warmed");
+    assert.equal(await evaluate("!!workerURL"),false);
     const failures=[];
     function check(label,actual,expected) {
       console.log(label, JSON.stringify(actual));

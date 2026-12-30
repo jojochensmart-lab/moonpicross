@@ -4,6 +4,9 @@ from itertools import product
 from random import Random
 from pathlib import Path
 import subprocess
+import re
+import shutil
+from tempfile import TemporaryDirectory
 
 def clue(line):
     return tuple(len(run) for run in "".join(map(str, line)).split("0") if run)
@@ -82,6 +85,26 @@ for n in range(1, 9):
                   "    candidates.sort()", f"    assert_eq(candidates, {masks})", "  }"]
 lines += ["}"]
 print("candidate catalogs:", line_groups, "line masks:", patterns)
-Path("core/oracle_test.mbt").write_text("\n".join(lines)+"\n", encoding="utf-8")
 print("3x3",dict(Counter(codes)),"4x4 / 5x5",stats)
-subprocess.run(["moon", "fmt", "core"], check=True)
+# Formatting the oracle used to rewrite production sources before CI built them.
+# Regenerate in isolation and require equality with the exact tests we will run.
+with TemporaryDirectory() as temp:
+    root = Path(temp)
+    shutil.copyfile("moon.mod", root / "moon.mod")
+    for package in ("core", "webapi", "demo", "examples"):
+        shutil.copytree(package, root / package)
+    (root / "core/oracle_test.mbt").write_text("\n".join(lines)+"\n", encoding="utf-8")
+    subprocess.run(["moon", "fmt", "core"], cwd=root, check=True)
+    subprocess.run(["moon", "fmt", "--check"], cwd=root, check=True)
+    for path in Path("core").iterdir():
+        if path.suffix != ".mbt" and path.name != "moon.pkg":
+            continue
+        original = path.read_text(encoding="utf-8")
+        formatted = (root / path).read_text(encoding="utf-8")
+        # Newer formatters relocate derive attributes. Permit only that exact
+        # relocation, retaining declaration, trait order, whitespace and body.
+        relocated = re.sub(r"(?m)^(pub\(all\) (?:struct|enum) \w+ \{\n[^{}]*\}) (derive\([^\n]+\))$",
+                           r"#\2\n\1", original)
+        if formatted not in (original, relocated):
+            raise ValueError(f"Generated oracle or formatting mismatch in {path}")
+    print("Independent oracle matches the checked-in tests. Production sources unchanged.")
