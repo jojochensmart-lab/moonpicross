@@ -1308,7 +1308,9 @@ try {
   console.log("Studio product and disk round trip passed: " + folder);
   }
 } finally {
-  if (socket?.readyState === WebSocket.OPEN && browser.exitCode === null) {
+  // SIGKILL leaves exitCode null on POSIX. The crash probe already awaited
+  // exit, and its CDP socket may still look open after the synchronous restart.
+  if (socket?.readyState === WebSocket.OPEN && browser.exitCode === null && browser.signalCode === null) {
     try {
       socket.send(JSON.stringify({id: -1, method: "Browser.close"}));
       await once(browser, "exit", {signal: AbortSignal.timeout(2500)});
