@@ -87,29 +87,56 @@ pub fn generate_square(
   target : String,
   density : Int32,
 ) -> String {
-  if size < 5 || size > 20 || density < 20 || density > 75 {
+  generate_rectangle(size, size, seed, density, target, false)
+}
+
+///|
+pub fn generate_rectangle(
+  size : Int32,
+  height : Int32,
+  seed : UInt32,
+  density : Int32,
+  target : String,
+  mirror : Bool,
+) -> String {
+  if size < 5 ||
+    size > 20 ||
+    height < 5 ||
+    height > 20 ||
+    density < 20 ||
+    density > 75 {
     return error("Select a size from 5 to 20 and density from 20 to 75.")
   }
   let level = if target == "" { None } else { Some(target) }
   let outcomes : Map[String, Int32] = Map([])
-  let result = @core.generate(
-    size,
+  let config : @core.RectangleConfig = {
+    width: size,
+    height,
     seed,
     density,
-    24,
-    @core.Limits::default(),
-    target=level,
-    observe=answer => {
-      let status = @debug.to_string(answer.status)
-      outcomes[status] = outcomes.get(status).unwrap_or(0) + 1
-    },
-  )
+    level,
+    mirror,
+    limits: @core.Limits::default(),
+    attempts: 24,
+    min_nodes: 1,
+    max_nodes: 5000,
+  }
+  let result = config.run(observe=answer => {
+    let status = @debug.to_string(answer.status)
+    outcomes[status] = outcomes.get(status).unwrap_or(0) + 1
+  })
   match result {
     Ok(g) => {
       let puzzle : @core.Puzzle = { version: 1, rows: g.rows, cols: g.cols, }
       Json::object({
         "puzzle": puzzle.to_json(),
         "attempts": Json(g.attempts),
+        "closest": Json(
+          mirror &&
+          (g.grid.fold(init=0, fn(sum, v) { sum + v }) * 100 -
+          density * size * height).abs() >
+          3 * size * height,
+        ),
         "difficulty": @core.difficulty(g.result).to_json(),
       }).stringify()
     }

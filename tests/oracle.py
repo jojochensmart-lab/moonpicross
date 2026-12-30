@@ -91,7 +91,7 @@ print("3x3",dict(Counter(codes)),"4x4 / 5x5",stats)
 with TemporaryDirectory() as temp:
     root = Path(temp)
     shutil.copyfile("moon.mod", root / "moon.mod")
-    for package in ("core", "webapi", "demo", "examples"):
+    for package in ("core", "webapi", "demo", "examples", "cmd"):
         shutil.copytree(package, root / package)
     (root / "core/oracle_test.mbt").write_text("\n".join(lines)+"\n", encoding="utf-8")
     subprocess.run(["moon", "fmt", "core"], cwd=root, check=True)

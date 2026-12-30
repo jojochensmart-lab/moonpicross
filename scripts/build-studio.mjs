@@ -22,6 +22,7 @@ function guardBrowserArguments() {
     partial_puzzle:[text,text,v=>typeof v==="boolean"],
     analyze_puzzle:[text, value => typeof value === "boolean"], solve_puzzle:[text], validate_puzzle:[text],
     derive_grid:[int,int,text], derive_puzzle:[int,text],
+    generate_rectangle:[int,int,seed,int,text,v=>typeof v==="boolean"],
     generate_square:[int,seed,text,int], generate_puzzle:[int,seed,text]
   };
   for (const [name, checks] of Object.entries(signatures)) {

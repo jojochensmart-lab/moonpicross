@@ -26,3 +26,11 @@ runs:
         moonc -v
         node --version
         python --version
+    - name: Require MoonBit compiler 1.0.0-rc3 or later
+      shell: python {0}
+      run: |
+        import re, subprocess
+        version = subprocess.check_output(["moonc","-v"],stderr=subprocess.STDOUT,text=True).strip()
+        print(version)
+        m = re.match(r"v?(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?(?:\+|\s|$)",version)
+        assert m and tuple(int(v) for v in m.groups("999999")) >= (1,0,0,3), version

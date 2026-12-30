@@ -29,6 +29,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           moon test --target native
           exit $LASTEXITCODE
+      - run: moon build cmd/moonpicross --target native --release
+      - run: python -X utf8 tests/cli.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ runner.os }}
+          path: |
+            _build/native/release/build/cmd/moonpicross/moonpicross.exe
+            _build/native/release/build/cmd/moonpicross/moonpicross.out
+          if-no-files-found: error
       - run: moon check --target wasm-gc
       - run: moon build --target wasm-gc
       - run: moon test --target wasm-gc
@@ -66,6 +75,15 @@ jobs:
         run: python -X utf8 tests/oracle.py
       - name: Require unchanged sources before build
         run: git diff --exit-code HEAD -- core demo examples webapi moon.mod
+      - run: moon build cmd/moonpicross --target native --release
+      - run: python -X utf8 tests/cli.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ runner.os }}
+          path: |
+            _build/native/release/build/cmd/moonpicross/moonpicross.exe
+            _build/native/release/build/cmd/moonpicross/moonpicross.out
+          if-no-files-found: error
       - run: moon check --target wasm-gc
       - run: moon build --target wasm-gc
       - run: moon test --target wasm-gc
@@ -123,6 +141,7 @@ jobs:
       - run: node scripts/build-studio.mjs
       - name: Check Studio bridge, brute-force proofs and partial boards
         run: node scripts/test-logic-oracle.mjs
+      - run: python -X utf8 tests/rectangles.py
       - name: Prepare verified Studio bundle
         run: python -X utf8 scripts/reconcile-release.py studio _build/studio-evidence
       - name: Check Studio bridge, browser and disk files

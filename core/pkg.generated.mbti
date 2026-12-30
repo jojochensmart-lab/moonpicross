@@ -138,6 +138,20 @@ pub fn PuzzleError::equal(Self, Self) -> Bool
 pub fn PuzzleError::not_equal(Self, Self) -> Bool
 pub fn PuzzleError::to_repr(Self) -> @debug.Repr
 
+pub(all) struct RectangleConfig {
+  width : Int32
+  height : Int32
+  seed : UInt32
+  density : Int32
+  attempts : Int32
+  limits : Limits
+  level : String?
+  mirror : Bool
+  min_nodes : Int32
+  max_nodes : Int32
+}
+pub fn RectangleConfig::run(Self, observe? : (SolveResult) -> Unit) -> Result[Generated, GenerationError]
+
 pub(all) struct SolveResult {
   status : Status
   first : Array[Int32]?

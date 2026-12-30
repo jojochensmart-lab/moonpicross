@@ -1,0 +1,12 @@
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/debug",
+  "jojochensmart-lab/moonpicross/core",
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")

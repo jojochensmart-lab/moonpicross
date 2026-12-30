@@ -116,9 +116,7 @@ assert.deepEqual(exhausted,{error:"AttemptLimit",outcomes:{Budget:10,Multiple:14
 const large = JSON.parse(globalThis.generate_square(20,175,"",45));
 assert.ok(!large.error, large.error);
 assert.equal(JSON.parse(globalThis.analyze_puzzle(JSON.stringify(large.puzzle),false)).status,"Unique");
-const app = await readFile(new URL("../studio/app.js", import.meta.url), "utf8");
-const generate = runInNewContext(app.slice(app.indexOf("function generateRectangle"), app.indexOf("let worker;")) +
-  "\ngenerateRectangle", {self:globalThis});
+const generate = (...args)=>JSON.parse(generate_rectangle(...args));
 const survey = {};
 for (const [width,height] of [[5,7],[10,12],[20,20]]) {
   for (const symmetric of [false,true]) {

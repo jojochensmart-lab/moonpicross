@@ -474,99 +474,6 @@ fn search_grid(
 }
 
 ///|
-pub(all) struct Generated {
-  rows : Array[Array[Int32]]
-  cols : Array[Array[Int32]]
-  grid : Array[Int32]
-  attempts : Int32
-  result : SolveResult
-}
-
-///|
-pub(all) enum GenerationError {
-  InvalidOptions
-  AttemptLimit
-  Invariant
-} derive(Debug, Eq)
-
-///|
-pub fn generate(
-  n : Int32,
-  seed : UInt32,
-  density : Int32,
-  max_attempts : Int32,
-  limits : Limits,
-  target~ : String? = None,
-  observe~ : (SolveResult) -> Unit = _ => (),
-) -> Result[Generated, GenerationError] {
-  if target is Some(level) &&
-    level != "Easy" &&
-    level != "Normal" &&
-    level != "Hard" &&
-    level != "Expert" {
-    return Err(InvalidOptions)
-  }
-  if n < 1 ||
-    n > 30 ||
-    density < 0 ||
-    density > 100 ||
-    max_attempts < 1 ||
-    max_attempts > 1000 ||
-    limits.candidates < 0 ||
-    limits.nodes < 0 ||
-    limits.scans < 0 {
-    return Err(InvalidOptions)
-  }
-  let mut state = if seed == 0U { 1U } else { seed }
-  for attempt in 1..<=max_attempts {
-    let grid = Array::make(n * n, 0)
-    let structured = n >= 15 && attempt >= 9 && attempt % 2 == 1
-    let vertical = attempt % 4 == 1
-    for i in 0..<(n * n) {
-      state = state ^ (state << 13)
-      state = state ^ (state >> 17)
-      state = state ^ (state << 5)
-      let mut threshold = density
-      if structured && density > 0 && density < 100 {
-        let neighbor = if vertical {
-          if i >= n {
-            i - n
-          } else {
-            -1
-          }
-        } else if i % n > 0 {
-          i - 1
-        } else {
-          -1
-        }
-        if neighbor >= 0 {
-          // Give runs a chance to form while keeping the configured density
-          // close to the expected marginal probability along the line.
-          threshold = if grid[neighbor] == 1 {
-            density + (100 - density) / 2
-          } else {
-            (density + 1) / 2
-          }
-        }
-      }
-      if state % 100U < threshold.reinterpret_as_uint() {
-        grid[i] = 1
-      }
-    }
-    let (rows, cols) = clues(grid, n, n)
-    let result = solve(rows, cols, limits)
-    observe(result)
-    match result.status {
-      Unique if target is None || target == Some(difficulty(result).level) =>
-        return Ok({ rows, cols, grid, attempts: attempt, result, })
-      Invalid => return Err(Invariant)
-      _ => ()
-    }
-  }
-  Err(AttemptLimit)
-}
-
-///|
 fn Search::record(
   self : Search,
   kind : String,
@@ -591,9 +498,3 @@ pub extend Status with @debug.Debug::{to_repr}
 
 ///|
 pub extend Status with Eq::{not_equal, equal}
-
-///|
-pub extend GenerationError with @debug.Debug::{to_repr}
-
-///|
-pub extend GenerationError with Eq::{not_equal, equal}

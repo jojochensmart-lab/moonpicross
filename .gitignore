@@ -6,3 +6,5 @@
 /bench-results.csv
 /shenbaoshu.md
 /examples/unique/pkg.generated.mbti
+
+__pycache__/

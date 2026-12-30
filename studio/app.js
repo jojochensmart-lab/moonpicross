@@ -149,36 +149,6 @@ async function loadState() {
 }
 
 // Propose deterministic rectangular patterns and let MoonBit verify each candidate.
-function generateRectangle(width, height, seed, density, level, symmetric = false) {
-  let random = seed || 1;
-  const outcomes = {};
-  let best, distance = Infinity;
-  for (let attempt = 1; attempt <= 24; attempt++) {
-    const samples = symmetric ? Math.ceil(width / 2) : width;
-    const sample = Array.from({length:samples * height}, () => {
-      random ^= random << 13;
-      random ^= random >>> 17;
-      random ^= random << 5;
-      return (random >>> 0) % 100 < density ? "1" : "0";
-    });
-    const bits = Array.from({length:width * height}, (_,i) => {
-      const x = i % width;
-      return sample[Math.floor(i / width) * samples + (symmetric ? Math.min(x,width-1-x) : x)];
-    }).join("");
-    const raw = self.derive_grid(width, height, bits);
-    const report = JSON.parse(self.analyze_puzzle(raw, false));
-    outcomes[report.status] = (outcomes[report.status] ?? 0) + 1;
-    if (report.status === "Unique" && (!level || report.difficulty.level === level)) {
-      const actual = report.first.reduce((sum, cell) => sum + cell, 0) * 100 / bits.length;
-      const gap = Math.abs(actual - density);
-      if (!symmetric || gap <= 3) return {puzzle:report.puzzle, attempts:attempt};
-      if (gap < distance) { best = report.puzzle; distance = gap; }
-    }
-  }
-  if (best) return {puzzle:best, attempts:24, closest:true};
-  return {error:"AttemptLimit", outcomes};
-}
-
 let worker;
 // WebKit fetches the blob asynchronously after the Worker constructor returns.
 let workerURL;
@@ -203,8 +173,6 @@ function compute(fn, ...args) {
     if (!worker) {
       const body = "const installMoonPicross = (" + globalThis.installMoonPicross.toString() + ");" + `
         installMoonPicross();
-        const generateRectangle = ${generateRectangle.toString()};
-        self.generate_rectangle = (...args) => JSON.stringify(generateRectangle(...args));
         self.onmessage = ({data:{id,fn,args}}) => {
           try { self.postMessage({id,result:JSON.parse(self[fn](...args))}); }
           catch (error) { self.postMessage({id,error:error.message}); }
@@ -1182,8 +1150,7 @@ $("generate").onclick = async () => {
   try {
     const level = $("level").value;
     const symmetric = $("symmetry").checked;
-    const result = width === height && !symmetric ? await compute("generate_square", width, seed, level, density) :
-      await compute("generate_rectangle", width, height, seed, density, level, symmetric);
+    const result = await compute("generate_rectangle", width, height, seed, density, level, symmetric);
     if (!valid()) return;
     if (result.error === "AttemptLimit") {
       const counts = result.outcomes ?? {};
