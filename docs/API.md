@@ -19,4 +19,12 @@ SolveStep carries kind, line, candidate count, affected indices and values and d
 
 Prefer Puzzle::from_grid over the low-level clues(grid, height, width) helper for arbitrary input. The helper expects valid rectangular data.
 
-The registry currently provides 0.1.0. For the 0.2.0 candidate, use the extracted archive and workspace setup in the [README](../README.md). That guide lists runnable solve, uniqueness and generation examples.
+## Conditional solutions and hints
+
+Use `solve_partial(rows, cols, grid, limits, trace=100)` with the exact row-major dimensions. Black and White are fixed. Unknown cells are free. Unique describes only the completions of these marks. For global uniqueness call solve on the original clues. An invalid grid returns Invalid. Input cells are never mutated.
+
+`infer(rows, cols, grid, limits)` returns Forced(step), Contradiction, Complete, NeedSearch, Budget or Invalid. Forced is the first productive line before branching, after checking consistency. Every compatible pattern includes each black bit and excludes each white bit. Line IDs are zero-based rows then columns. A NeedSearch result makes no cell claim. A Budget result leaves the proof incomplete.
+
+Use Puzzle::from_json on original text. The generic FromJson decoder checks retained numeric tokens, but cannot recover digits or duplicate fields already lost in an upstream DOM. Puzzle::from_grid requires a complete board.
+
+`RectangleConfig::run()` accepts width, height, seed, density, attempts, limits, level, mirror and inclusive min_nodes/max_nodes. See [generation](GENERATION_GUIDE.md) and [installation](../README.md).

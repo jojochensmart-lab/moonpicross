@@ -2,19 +2,40 @@
 
 MoonPicross is a MoonBit library for solving, generating and verifying black-and-white Nonograms. It accepts arbitrary valid row and column clues and reports whether a puzzle has zero, one, or multiple solutions, or whether the search reached its budget. Studio uses the same solver in the browser for play, editing, trace inspection and JSON exchange.
 
-[Previously published demo](https://jojochensmart-lab.github.io/moonpicross/) · [Historical offline release](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v0.1.0) · [GitHub](https://github.com/jojochensmart-lab/moonpicross) · [Mooncakes](https://mooncakes.io/docs/jojochensmart-lab/moonpicross)
+[Play online](https://jojochensmart-lab.github.io/moonpicross/) · [Download Studio v1.0.1](https://github.com/jojochensmart-lab/moonpicross/releases/download/v1.0.1/MoonPicross-Studio-v1.0.1.zip) · [CLI and checksums](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v1.0.1) · [Mooncakes](https://mooncakes.io/docs/jojochensmart-lab/moonpicross)
 
-**v1.0.1 release candidate.** For review, use the two matching ZIPs and SHA256SUMS.txt supplied with this candidate. The published demo, registry and [historical v1.0.0 release](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v1.0.0) predate the strict input fixes. Do not use them to verify this patch.
+Unzip the Studio archive and open `studio/index.html` offline. Use **Hint** for a line deduction. Contradictions are explicitly corrected from the answer key. A search-only position offers a choice before revealing a cell. Export your backup before changing the folder or browser.
 
-## Install the core
-
-For the historical registry build only (without these fixes), the dependency is
+**Upgrade from Studio v1.0.0 and earlier or registry 0.1.0.** Older builds can accept rounded clues. Re-import the original JSON to validate it. GitHub v1.0.1 and Mooncakes 0.2.0 use the same core source.
 
 ~~~sh
-moon add jojochensmart-lab/moonpicross@0.1.0
+moon add jojochensmart-lab/moonpicross@0.2.0
 ~~~
 
-For the v1.0.1 candidate core ZIP, extract the core ZIP into a directory called `library` next to your existing `consumer` MoonBit module. Create the following files in the shared parent and the consumer. Adjust the member paths if your folders have different names.
+## Native CLI
+
+From the Git checkout with MoonBit 1.0.0-rc3 or newer and a C compiler (MSVC developer shell on Windows), run
+
+~~~sh
+moon build cmd/moonpicross --target native --release
+python tests/cli.py
+~~~
+
+Use the executable in `_build/native/release/build/cmd/moonpicross/` or the platform binary from Releases. On Linux run `chmod +x moonpicross.out` and invoke it as `./moonpicross.out`. On Windows use `.\moonpicross.exe`. With the binary installed as `moonpicross` on PATH, in a UTF-8 shell run
+
+~~~sh
+moonpicross generate --size 15 --seed 42 --json > puzzle.json
+moonpicross validate puzzle.json
+moonpicross solve puzzle.json
+moonpicross unique puzzle.json --json
+moonpicross explain puzzle.json --json
+~~~
+
+Use --json with any command. Files must be regular UTF-8 files up to 32 KiB. Validate checks the format and individual clues. Unique exits 1 for multiple or zero solutions. Invalid input exits 2 and search or generation exhaustion exits 3. Successful evaluations exit 0. Explain includes speculative steps and rollbacks, capped at 2,000 events. Generation uses 45% target density and up to 24 attempts.
+
+## Install the core offline
+
+For the v1.0.1 core ZIP, extract the core ZIP into a directory called `library` next to your existing `consumer` MoonBit module. Create the following files in the shared parent and the consumer. Adjust the member paths if your folders have different names.
 
 `moon.work` in the shared parent
 
@@ -93,7 +114,6 @@ Use Share to create a text code, QR image or puzzle card. The Daily page provide
 
 ~~~sh
 python tests/oracle.py
-moon fmt --check
 moon check --target wasm-gc
 moon test --target wasm-gc
 moon test --target js
@@ -103,6 +123,7 @@ moon run examples/generate --target wasm-gc
 node scripts/build-studio.mjs
 node scripts/test-studio.mjs
 node scripts/test-logic-oracle.mjs
+python tests/rectangles.py
 node scripts/test-studio-files.mjs
 node scripts/test-studio-files.mjs --review
 node scripts/test-studio-files.mjs --logic

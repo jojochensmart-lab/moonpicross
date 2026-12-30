@@ -1,6 +1,12 @@
 # Changelog
 
-## 1.0.1 — Release candidate
+## 1.0.1 — Studio and CLI / Mooncakes core 0.2.0
+
+- Solve partially filled grids with conditional uniqueness. Explain hints by the first forced line, independently of the answer key.
+- Generate rectangular and mirrored puzzles in MoonBit with bounded uniqueness proofs and node-range filters.
+- Validate, solve, check uniqueness, explain and generate via the native moonpicross command.
+- Upgrade from earlier builds and revalidate original puzzle files to catch previously rounded clues.
+
 
 - Reject fractional clues before numeric conversion and reject conflicting explicit dimensions. Negative candidate limits now report invalid input.
 - Prevent stale worker, touch and image actions from changing newer work. Refresh derived clues on undo and redo.
@@ -24,7 +30,7 @@
 - Preserve Studio save and backup compatibility across data versions 1–4 and share compatibility across MP1 and MP2. Require a reload before a backup can replace data changed by another tab.
 - Add offline installation and backup instructions.
 
-## 0.2.0 — Release candidate
+## Historical pre-1.0 Studio 0.2.0 candidate
 
 - **Solver.** Cache line analysis by the full black and white masks. Branch on cells incident to smaller surviving line domains. With the cache held constant, mean search nodes on 60 fixed 15×15 cases fell from 113.30 to 49.17 compared with first-unknown branching. The isolated 20×20 timing was roughly flat.
 - **Limits and errors.** Add solve_bounded with a configurable depth ceiling. Existing APIs and JSON v1 remain compatible. Budget still marks an unfinished search even when a first witness exists. Validate clues before spending candidate budget and reject negative generation budgets as InvalidOptions.

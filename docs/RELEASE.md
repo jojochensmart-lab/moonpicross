@@ -1,8 +1,8 @@
 # Release and verification
 
-The GitHub v1.0.0 release points to `2c24df2441c10fcc454a3ee664cd194f9588e731` and supplies independent Studio and core ZIPs. The registry currently lists 0.1.0, the version used in the submission. The official registry documentation describes SemVer and the minimum MoonBit version required to publish a module at 1.0.0 or later. [GitHub release](https://github.com/jojochensmart-lab/moonpicross/releases/tag/v1.0.0) · [Published module](https://mooncakes.io/docs/jojochensmart-lab/moonpicross) · [Registry version policy](https://docs.moonbitlang.com/en/stable/toolchain/moon/module.html#name)
+Studio and the GitHub core ZIP use v1.0.1. The Mooncakes distribution uses 0.2.0 with the same core files. Only change the module version in an isolated copy and compare package members before publishing. [Registry version policy](https://docs.moonbitlang.com/en/stable/toolchain/moon/module.html#name)
 
-## Local packaging for the v1.0.1 candidate
+## Local packaging for the v1.0.1
 
 ~~~sh
 moon package --list

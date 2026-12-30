@@ -84,6 +84,11 @@ fn main {
   let proof = restored.solve(limits).unwrap()
   guard proof.status is @core.Unique && proof.first == Some(generated.grid) else { abort("generated JSON") }
   let clues = [[1], [1]]
+  let partial : @core.Grid = {width:2,height:2,cells:[Black,Unknown,Unknown,Unknown]}
+  guard @core.solve_partial(clues,clues,partial,limits).status is Unique else {abort("partial")}
+  guard @core.infer(clues,clues,partial,limits) is Forced(_) else {abort("hint")}
+  let rect : @core.RectangleConfig = {width:7,height:5,seed:42U,density:45,level:None,limits,attempts:24,mirror:true,min_nodes:1,max_nodes:5000}
+  guard rect.run() is Ok(sample) && sample.result.status is Unique else {abort("mirror")}
   let limited = @core.solve_bounded(clues, clues, limits, max_depth=0)
   guard limited.status is @core.Budget else { abort("budget") }
   println("consumer checks passed")

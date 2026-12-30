@@ -101,6 +101,13 @@ try {
     }
     return answer.result.value;
   }
+  async function reloadStudio() {
+    // Page.reload only acknowledges navigation. Do not read a previous
+    // document or an intermediate DOM, even if its URL already matches.
+    await evaluate("window.__beforeStudioReload = true");
+    await send("Page.reload");
+    await waitFor(()=>evaluate('!window.__beforeStudioReload && document.readyState==="complete" && !!document.getElementById("settings-page")'),"new Studio document");
+  }
   await send("Page.enable");
   await send("Network.enable");
   await send("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
@@ -454,7 +461,7 @@ try {
   const pausedElapsed = await evaluate("elapsed()");
   await delay(1050);
   assert.equal(await evaluate("elapsed()"), pausedElapsed);
-  await send("Page.reload");
+  await reloadStudio();
   await has("#pause-game", "Continue");
   assert.equal(await evaluate('document.querySelector("#board-shell").hidden'), true);
   assert.equal(await evaluate("elapsed()"), pausedElapsed);
@@ -464,7 +471,7 @@ try {
   await click("#hint");
   await has("#status", "One cell revealed");
   await waitFor(() => evaluate('document.querySelector("#clock").textContent !== "0:00"'), "timer tick");
-  await send("Page.reload");
+  await reloadStudio();
   await count("#board .cell", 25);
   await indexBoard();
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#game-tallies dd"), el => el.textContent)'), ["12", "1", "1"]);
@@ -562,14 +569,14 @@ try {
   assert.equal(await evaluate("drawing.marks.join(',')"),"-1,1,1,-1,-1,-1");
   await click("#draw-undo");
   await click("#draw-undo");
-  await send("Page.reload");
+  await reloadStudio();
   await has("#create-status", "Draft restored");
   await count("#drawing .cell", 6);
   await count("#drawing .cell.black", 1);
   await click("#draw-redo");
   await count("#drawing .cell.black", 2);
   await click("#derive");
-  await send("Page.reload");
+  await reloadStudio();
   await has("#create-status", "Draft restored");
   await count("#preview .cell", 6);
   await count("#preview .cell", 6);
@@ -725,7 +732,7 @@ try {
   await count("#board .active-line", 2);
   const screenshot = await send("Page.captureScreenshot");
   await writeFile(join(folder, "20x20.png"), Buffer.from(screenshot.data, "base64"));
-  await send("Page.reload");
+  await reloadStudio();
   await count("#board .cell", 400);
   await count("#board .cell.white", 1);
   assert.equal(await evaluate('document.querySelector("#zoom").value'),"38");
@@ -891,7 +898,7 @@ try {
   const firstScore = await evaluate(`JSON.stringify(state.journey.levels[${JSON.stringify(campaignIds[0])}])`);
   await playLevel(campaignIds[0]);
   assert.equal(await evaluate(`JSON.stringify(state.journey.levels[${JSON.stringify(campaignIds[0])}])`),firstScore);
-  await send("Page.reload");
+  await reloadStudio();
   await has("#chapters","Chapter ribbon earned");
   assert.equal(await evaluate('document.querySelectorAll(".chapter")[1].querySelector("button").disabled'),false);
   await go("records");
@@ -998,7 +1005,7 @@ try {
   const fractionalSave=await readFile(fractionalBackup,"utf8");
   const beforeRecovery=await evaluate("localStorage.getItem(recoveryKey)");
   await evaluate(`localStorage.setItem(recoveryKey,${JSON.stringify(beforeBad[0])}); localStorage.setItem(storageKey,${JSON.stringify(fractionalSave)})`);
-  await send("Page.reload");
+  await reloadStudio();
   await has("#notice","Invalid clue:");
   assert.deepEqual(await evaluate("[localStorage.getItem(storageKey),localStorage.getItem(recoveryKey),state.custom.length]"),
     [fractionalSave,beforeBad[0],0]);
@@ -1007,7 +1014,7 @@ try {
     if (prior===null) localStorage.removeItem(recoveryKey);
     else localStorage.setItem(recoveryKey,prior);
   }`);
-  await send("Page.reload");
+  await reloadStudio();
   await waitFor(()=>evaluate('document.readyState==="complete" && typeof state !== "undefined" && state.custom.length>0'));
   await go("share");
   const legacyCode = await evaluate(`encodeShare({...state.custom.find(entry=>entry.id===${JSON.stringify(shareId)}),
@@ -1079,7 +1086,7 @@ try {
   await playDay("2026-02-02");
   await has("#daily-history","2 attempts");
   assert.equal(await evaluate("JSON.stringify([state.records,state.best,state.journey.levels])"),ordinary);
-  await send("Page.reload");
+  await reloadStudio();
   await has("#daily-history","2026-02-01");
   await has("#daily-stats","2 days");
   await go("settings");
@@ -1104,13 +1111,13 @@ try {
   await has("#results","First completion");
   const key = "moonpicross-studio-v1";
   await evaluate('localStorage.setItem("moonpicross-studio-v1", "{ damaged")');
-  await send("Page.reload");
+  await reloadStudio();
   await has("#notice", "Recovered the previous valid autosave");
   await has("#results", "First completion");
   await evaluate('localStorage.clear()');
   const legacy = {version:1, settings:{theme:"dark"}, custom:[], progress:{}, favorites:["diamond"], recent:[], records:[], completed:[]};
   await evaluate("localStorage.setItem(" + JSON.stringify(key) + "," + JSON.stringify(JSON.stringify(legacy)) + ")");
-  await send("Page.reload");
+  await reloadStudio();
   await waitFor(
     () => evaluate('document.readyState === "complete" && document.documentElement?.dataset?.theme === "dark"'),
     "legacy theme after document and app initialization",
@@ -1118,7 +1125,7 @@ try {
   await go("library");
   await waitFor(() => evaluate(`document.querySelector('[data-id="diamond"] .card-head button')?.getAttribute("aria-pressed") === "true"`), "legacy favorite");
   await evaluate('localStorage.setItem("moonpicross-studio-v1", "{broken"); localStorage.setItem("moonpicross-studio-v1-recovery", "{also broken")');
-  await send("Page.reload");
+  await reloadStudio();
   await has("#notice", "It has been preserved");
   await click('[data-id="diamond"] .card-head button');
   await has("#notice", "Autosave failed");
@@ -1129,7 +1136,7 @@ try {
   }};
   const v2Raw=JSON.stringify(v2);
   await evaluate("localStorage.setItem("+JSON.stringify(key)+","+JSON.stringify(v2Raw)+")");
-  await send("Page.reload");
+  await reloadStudio();
   await waitFor(()=>evaluate('JSON.parse(localStorage.getItem("moonpicross-studio-v1")).version===4'),"v2 migration persisted");
   assert.equal(await evaluate('state.progress.diamond.marks[0]'),1);
   assert.equal(await evaluate('state.progress.diamond.undo.length'),1);
@@ -1153,7 +1160,7 @@ try {
   await click("#apply-backup");
   await has("#notice","Another tab changed");
   assert.equal(await evaluate('localStorage.getItem("moonpicross-studio-v1")'),validOther);
-  await send("Page.reload");
+  await reloadStudio();
   await waitFor(()=>evaluate('!document.getElementById("settings-page").hidden'));
   await chooseFile(modernBackup,"#restore");
   await has("#notice","Backup is valid");
@@ -1184,7 +1191,7 @@ try {
   await evaluate("restoreStorageWriter()");
   const future = JSON.stringify({...sharedBackup,version:999}).replace('"version":999','"futureValue":1.00000000000000001,"version":999');
   await evaluate("localStorage.setItem("+JSON.stringify(key)+","+JSON.stringify(future)+")");
-  await send("Page.reload");
+  await reloadStudio();
   await has("#notice","newer Studio");
   await click("#backup");
   assert.equal(await waitFor(()=>readFile(join(downloads,"moonpicross-newer-save.json"),"utf8")),future);
@@ -1194,7 +1201,7 @@ try {
   await has("#notice","Autosave failed");
   assert.equal(await evaluate('localStorage.getItem("moonpicross-studio-v1")'),future);
   await evaluate("localStorage.setItem("+JSON.stringify(key)+","+JSON.stringify(actualSave)+")");
-  await send("Page.reload");
+  await reloadStudio();
   await waitFor(()=>evaluate('document.readyState === "complete" && typeof state !== "undefined" && Object.keys(state.daily.records).length===2'));
   await go("create");
   await waitFor(()=>evaluate('!document.querySelector("#create-page").hidden && Boolean(drawing)'));
@@ -1225,7 +1232,7 @@ try {
   await chooseFile(artFile); await has("#create-status","Unique solution");
   await click("#save-custom"); await has("#create-status","Saved");
   const artId=await evaluate("drawing.id");
-  await send("Page.reload"); await has("#create-status","Draft restored");
+  await reloadStudio(); await has("#create-status","Draft restored");
   await go("create/"+artId); await has("#create-status","Draft restored");
   await click("#verify"); await has("#create-status","Unique solution");
   await click("#export-custom");
@@ -1275,7 +1282,7 @@ try {
   assert.equal(await evaluate("localStorage.getItem(storageKey)"),initial);
   // Start from empty storage; the shared puzzle and the full backup must each stand alone.
   await evaluate('localStorage.clear()');
-  await send("Page.reload"); await waitFor(()=>evaluate('document.readyState==="complete" && typeof route!=="undefined" && route==="settings" && !document.body.inert'));
+  await reloadStudio(); await waitFor(()=>evaluate('document.readyState==="complete" && typeof route!=="undefined" && route==="settings" && !document.body.inert'));
   await go("share"); await waitFor(()=>evaluate('route==="share"'));
   await fill("share-input",encodedArt); await click("#share-import"); await has("#import-status","Verified puzzle added");
   const imported=await evaluate('state.custom.map(({id,...entry})=>entry)');
