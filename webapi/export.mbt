@@ -126,3 +126,48 @@ pub fn validate_puzzle(source : String) -> String {
     Err(e) => puzzle_error(e)
   }
 }
+
+///|
+/// Marks use ?, 0, 1 in row-major order. Do not deserialize numeric clues in JS.
+pub fn partial_puzzle(source : String, marks : String, hint : Bool) -> String {
+  guard @core.Puzzle::from_json(source) is Ok(p) else {
+    return error("Invalid puzzle")
+  }
+  let width = p.cols.length()
+  let height = p.rows.length()
+  if marks.length() != width * height {
+    return error("Invalid grid length")
+  }
+  let cells : Array[@core.Cell] = []
+  for c in marks {
+    match c {
+      '?' => cells.push(Unknown)
+      '0' => cells.push(White)
+      '1' => cells.push(Black)
+      _ => return error("Invalid cell")
+    }
+  }
+  let g : @core.Grid = { width, height, cells, }
+  let limits = @core.Limits::default()
+  if hint {
+    let status = match @core.infer(p.rows, p.cols, g, limits) {
+      Forced(step) =>
+        return Json::object({ "status": "Forced", "step": step.to_json() }).stringify()
+      NeedSearch => "NeedSearch"
+      Complete => "Complete"
+      Contradiction => "Contradiction"
+      Budget => "Budget"
+      Invalid => "Invalid"
+    }
+    return Json::object({ "status": Json(status) }).stringify()
+  }
+  let r = @core.solve_partial(p.rows, p.cols, g, limits, trace=1000)
+  Json::object({
+    "scope": "partial",
+    "status": Json(@debug.to_string(r.status)),
+    "first": Json(r.first.unwrap_or([])),
+    "steps": Json(r.steps),
+    "trace_truncated": Json(r.trace_truncated),
+    "difficulty": @core.difficulty(r).to_json(),
+  }).stringify()
+}

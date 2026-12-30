@@ -15,11 +15,15 @@ pub fn difficulty(SolveResult) -> DifficultyReport
 
 pub fn generate(Int32, UInt32, Int32, Int32, Limits, target? : String?, observe? : (SolveResult) -> Unit) -> Result[Generated, GenerationError]
 
+pub fn infer(Array[Array[Int32]], Array[Array[Int32]], Grid, Limits) -> Hint
+
 pub fn line_patterns(Int32, Array[Int32], Int32) -> Result[Array[Int32], Status]
 
 pub fn solve(Array[Array[Int32]], Array[Array[Int32]], Limits, trace? : Int32) -> SolveResult
 
 pub fn solve_bounded(Array[Array[Int32]], Array[Array[Int32]], Limits, trace? : Int32, max_depth? : Int32) -> SolveResult
+
+pub fn solve_partial(Array[Array[Int32]], Array[Array[Int32]], Grid, Limits, trace? : Int32, max_depth? : Int32) -> SolveResult
 
 // Errors
 
@@ -80,6 +84,15 @@ pub(all) struct Grid {
 pub fn Grid::equal(Self, Self) -> Bool
 pub fn Grid::not_equal(Self, Self) -> Bool
 pub fn Grid::to_repr(Self) -> @debug.Repr
+
+pub(all) enum Hint {
+  Forced(SolveStep)
+  Contradiction
+  NeedSearch
+  Complete
+  Budget
+  Invalid
+}
 
 pub(all) struct Limits {
   candidates : Int32

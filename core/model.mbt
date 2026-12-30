@@ -147,6 +147,9 @@ fn decode_puzzle(value : Json) -> Result[Puzzle, PuzzleError] {
 }
 
 ///|
+/// Decode a DOM, checking exact numbers when their source tokens survive.
+/// A DOM can already have lost duplicate keys and precision. Use
+/// Puzzle::from_json on the original text at every untrusted boundary.
 pub impl @json.FromJson for Puzzle with fn from_json(value, path) {
   match decode_puzzle(value) {
     Ok(puzzle) => puzzle
@@ -284,4 +287,13 @@ test "generic puzzle decoding rejects fractional clues" {
     }
     assert_true(result is Err(_))
   }
+}
+
+///|
+test "DOM precision loss cannot authenticate the source" {
+  let source = "{\"version\":1,\"rows\":[[1.00000000000000001]],\"cols\":[[1]]}"
+  assert_true(Puzzle::from_json(source) is Err(_))
+  let rounded = @json.parse(source, preserve_number_repr=false)
+  let parsed : Puzzle = @json.from_json(rounded)
+  assert_eq(parsed.rows, [[1]])
 }

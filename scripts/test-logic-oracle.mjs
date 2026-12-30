@@ -130,12 +130,35 @@ for (const [h,w] of [[2,2],[2,3],[2,4],[3,3]]) {
       for (const a of tuples([-1,0,1],4)) {
         const matches=actual.filter(bits=>a.every((v,i)=>v<0 || bits[i]===v));
         assert.equal(count(p,a),Math.min(2,matches.length));
+        const marks=a.map(v=>v===-1?"?":v).join("");
+        const call=hint=>JSON.parse(partial_puzzle(JSON.stringify(p),marks,hint));
+        const result=call(false);
+        assert.equal(result.scope,"partial");
+        assert.equal(result.status,["NoSolution","Unique","Multiple"][Math.min(2,matches.length)]);
+        if(matches.length) assert.ok(matches.some(bits=>bits.every((v,i)=>v===result.first[i])));
+        else assert.deepEqual(result.first,[]);
+        const hint=call(true);
+        if (!matches.length) assert.equal(hint.status,"Contradiction");
+        else if (!a.includes(-1)) assert.equal(hint.status,"Complete");
+        else if(hint.status==="Forced"){
+          const {indices,values,depth,candidates,kind,line}=hint.step;
+          assert.ok(depth===0 && candidates>0 && indices.length);
+          const row=kind==="row", k=row?line:line-h;
+          const cells=range(2).map(i=>row?k*2+i:i*2+k);
+          const domain=patterns(2,(row?rows:cols)[k]).filter(b=>cells.every((i,j)=>a[i]<0||b[j]===a[i]));
+          assert.equal(domain.length,candidates);
+          indices.forEach((i,j)=>{
+            assert.equal(a[i],-1);
+            assert.ok(domain.every(b=>b[cells.indexOf(i)]===values[j]));
+            assert.ok(matches.every(b=>b[i]===values[j]));
+          });
+        } else assert.equal(hint.status,"NeedSearch");
         partials++;
       }
     }
   }
 }
-console.log("Exhaustive clue tuples [0,1,2+]",totals,"partial assignments (reference)",partials);
+console.log("Exhaustive clue tuples [0,1,2+]",totals,"partial assignments (MoonBit vs exhaustive witnesses)",partials);
 let seed=19855;
 function bit() {
   seed=(Math.imul(seed,1664525)+1013904223)>>>0;

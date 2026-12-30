@@ -728,13 +728,40 @@ $("pause-game").onclick = () => {
 };
 $("undo").onclick = () => gameHistory(false);
 $("redo").onclick = () => gameHistory(true);
-$("hint").onclick = () => {
-  if (!game) return;
-  let index = game.marks.findIndex((value, i) => value !== -1 && value !== game.solution[i]);
-  if (index < 0) index = game.marks.indexOf(-1);
-  if (index >= 0) {
-    markMany([index], game.solution[index], true);
+$("hint").onclick = async () => {
+  if (!game || game.done || game.paused || game.preview) return;
+  const current=game, rev=game.revision, epoch=routeVersion;
+  const active=()=>game===current && epoch===routeVersion && rev===game.revision && !game.paused && !game.preview && !game.done;
+  const marks=game.marks.map(x=>x===-1?"?":x).join("");
+  try {
+    const answer=await compute("partial_puzzle",JSON.stringify(current.entry.puzzle),marks,true);
+    if (!active()) return;
+    if (answer.error) throw Error(answer.error);
+    let index, value, reason;
+    if (answer.status==="Forced") {
+      const step=answer.step, row=step.kind==="row";
+      const line=step.line-(row?0:game.entry.puzzle.rows.length)+1;
+      index=step.indices[0]; value=step.values[0];
+      reason="Logic hint: "+(row?"row ":"column ")+line+" · all "+step.candidates+
+        " matching patterns require "+(value?"black":"white")+" here.";
+    } else if (answer.status==="Contradiction") {
+      index=game.marks.findIndex((x,i)=>x!==-1 && x!==game.solution[i]);
+      if (index<0) throw Error("Contradictory board. Undo a mark.");
+      value=game.solution[index];
+      reason="One cell revealed. Contradiction: corrected from the answer key.";
+    } else if (answer.status==="NeedSearch") {
+      if (!confirm("No forced line move. Search is needed. Reveal one cell from the answer key?") || !active()) return;
+      index=game.marks.indexOf(-1); value=game.solution[index];
+      reason="One cell revealed from the answer key (no line deduction).";
+    } else {
+      feedback("status", answer.status==="Budget"?"Hint budget reached. No change.":answer.status);
+      return;
+    }
+    markMany([index],value,true);
+    if (!current.done) feedback("status",reason);
     gameGrid.focus(index);
+  } catch (error) {
+    if (active()) feedback("status",error.message,"error");
   }
 };
 $("check").onclick = () => {

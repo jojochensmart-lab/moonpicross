@@ -194,7 +194,11 @@ try {
     await click("#undo"); await count("#board .black",0);
     await click("#redo"); await count("#board .black",1);
     await click("#hint"); await count("#board .white",1);
+    await has("#status","answer key");
     await confirmClick("#reset"); await count("#board .white",0);
+    await click("#hint"); await has("#status","Logic hint:");
+    await count("#board .black",1);
+    await confirmClick("#reset"); await count("#board .black",0);
     await indexBoard();
     const diamond="0010001110111110111000100";
     for (const digit of ["1","0"]) {
@@ -1057,6 +1061,10 @@ try {
         cells[0].click();
         document.getElementById("hint").click();
       }
+    })()`);
+    if (assisted) await has("#status","answer key");
+    await evaluate(`(()=>{
+      const cells=Array.from(document.querySelectorAll("#board .cell"));
       document.getElementById("fill-mode").click();
       cells.forEach((cell,i)=>{if (game.solution[i]===1 && game.marks[i]!==1) cell.click()});
       document.getElementById("cross-mode").click();

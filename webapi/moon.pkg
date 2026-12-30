@@ -13,6 +13,7 @@ options(
       "format": "iife",
       "exports": [
         "solve_puzzle",
+        "partial_puzzle",
         "validate_puzzle",
         "derive_grid",
         "analyze_puzzle",

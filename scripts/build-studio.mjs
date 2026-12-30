@@ -19,6 +19,7 @@ function guardBrowserArguments() {
   const int = value => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
   const seed = value => Number.isInteger(value) && value >= 0 && value <= 4294967295;
   const signatures = {
+    partial_puzzle:[text,text,v=>typeof v==="boolean"],
     analyze_puzzle:[text, value => typeof value === "boolean"], solve_puzzle:[text], validate_puzzle:[text],
     derive_grid:[int,int,text], derive_puzzle:[int,text],
     generate_square:[int,seed,text,int], generate_puzzle:[int,seed,text]

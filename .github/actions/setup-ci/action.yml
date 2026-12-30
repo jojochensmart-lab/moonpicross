@@ -23,5 +23,6 @@ runs:
       run: |
         git rev-parse HEAD
         moon version
+        moonc -v
         node --version
         python --version

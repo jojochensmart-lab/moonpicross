@@ -353,6 +353,32 @@ pub fn solve_bounded(
   trace~ : Int32 = 0,
   max_depth~ : Int32 = 256,
 ) -> SolveResult {
+  search_grid(rows, cols, None, limits, trace, max_depth)
+}
+
+///|
+/// Solve the intersection of the clues and these fixed cells. Unique is local
+/// to this grid. A witness with Budget never establishes uniqueness.
+pub fn solve_partial(
+  rows : Array[RowClue],
+  cols : Array[ColumnClue],
+  grid : Grid,
+  limits : Limits,
+  trace~ : Int32 = 0,
+  max_depth~ : Int32 = 256,
+) -> SolveResult {
+  search_grid(rows, cols, Some(grid), limits, trace, max_depth)
+}
+
+///|
+fn search_grid(
+  rows : Array[RowClue],
+  cols : Array[ColumnClue],
+  initial : Grid?,
+  limits : Limits,
+  trace : Int32,
+  max_depth : Int32,
+) -> SolveResult {
   let h = rows.length()
   let w = cols.length()
   let metrics = {
@@ -389,6 +415,21 @@ pub fn solve_bounded(
       limits.candidates < 0 {
       raise InvalidInput
     }
+    let start = match initial {
+      None => Array::make(h * w, -1)
+      Some(g) => {
+        if g.width != w || g.height != h || g.cells.length() != h * w {
+          raise InvalidInput
+        }
+        g.cells.map(cell => {
+          match cell {
+            Unknown => -1
+            Black => 1
+            White => 0
+          }
+        })
+      }
+    }
     // Validate all clues before bounded work so malformed input cannot become Budget.
     if rows.any(row => !valid_line(w, row)) ||
       cols.any(col => !valid_line(h, col)) {
@@ -412,7 +453,7 @@ pub fn solve_bounded(
       search.domains.push(domain)
       search.line_state.push(None)
     }
-    search.visit(Array::make(h * w, -1), 0)
+    search.visit(start, 0)
     match search.solutions {
       0 => NoSolution
       1 => Unique
